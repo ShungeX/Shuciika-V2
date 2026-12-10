@@ -13,6 +13,7 @@ const CATEGORIAS = Object.freeze({
     hechizo_apoyo: "usar hechizos de apoyo",
     objeto: "usar objetos",
     elemento: "cambiar de elemento",
+    disonancia: "intentar calmar a las criaturas",   // Actuar, Afinar, Proteger (functions/Disonancia)
 })
 
 /** Categoría de un hechizo según lo que hace. */
@@ -79,7 +80,10 @@ function rasgos(pj) {
     const usos = pj?.usosCategoria || {}
     const orden = Object.entries(usos).sort((a, b) => b[1] - a[1])
     const masUsada = orden[0]?.[0] ?? null
-    const evitada = Object.keys(CATEGORIAS).filter(c => c !== "elemento" || pj?.desafinado).find(c => !(usos[c] > 0)) ?? orden.at(-1)?.[0] ?? null
+    // "elemento" solo existe para desafinados y "disonancia" solo en combates con Disonancia:
+    // no se puede "evitar" lo que ni siquiera tenías a mano
+    const disponible = (c) => (c !== "elemento" || pj?.desafinado) && (c !== "disonancia" || pj?.disCombate)
+    const evitada = Object.keys(CATEGORIAS).filter(disponible).find(c => !(usos[c] > 0)) ?? orden.at(-1)?.[0] ?? null
     return { masUsada, evitada }
 }
 

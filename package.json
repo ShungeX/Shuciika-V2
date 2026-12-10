@@ -11,7 +11,8 @@
     "test:mascotas": "node --test --test-force-exit \"tests/mascotas/*.test.js\"",
     "test:energia": "node --test --test-force-exit \"tests/energia/*.test.js\"",
     "test:apoyo": "node --test --test-force-exit \"tests/apoyo/*.test.js\"",
-    "muestra-apoyo": "node scripts/muestraApoyo.js"
+    "muestra-apoyo": "node scripts/muestraApoyo.js",
+    "test:disonancia": "node --test --test-force-exit \"tests/disonancia/*.test.js\""
   },
   "dependencies": {
     "axios": "^1.18.1",

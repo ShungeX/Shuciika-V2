@@ -25,6 +25,8 @@ const { registrarUso } = require("./hechizos/maestria")
 const cacheHechizos = require("./hechizos/cache")
 // Habilidades robadas por El Anfitrión y categorías de su perfil de hábitos
 const R = require("./habilidadesNPC/robos")
+// Disonancia en combate (Mecanicas_Disonancia_Combate.md): todo gancho va con Dis.activo(session)
+const Dis = require("../Disonancia")
 const { categoriaHechizo } = require("./habilidadesNPC/anfitrion/perfil")
 
 const PRECISION_MINIMA_BASE = 10;
@@ -279,7 +281,10 @@ class TurnProcessor {
         const basePrecision = (caster.stats?.precision !== undefined) ? caster.stats.precision : 100;
         const precisionEfectivaAtacante = Math.max(PRECISION_MINIMA_BASE, basePrecision * (1 + precisionMod / 100));
         const esquive = agilidadDefensor / (agilidadDefensor + precisionEfectivaAtacante);
-        return Math.max(PISO_ESQUIVE, Math.min(TECHO_ESQUIVE, esquive));
+        // Disonancia (Mirar): fijo −15 / difuso +30 / de lado −25 puntos; Difuso en Ventana con la mirada fija no esquiva
+        if (Dis.ignoraEvasion(caster, target)) return 0
+        const modMirada = Dis.modificadorEvasion(caster, target) / 100
+        return Math.max(PISO_ESQUIVE, Math.min(TECHO_ESQUIVE, esquive + modMirada));
     }
 
     // ─── Aplicación de daño y curación ────────────────────────────────────────
@@ -290,6 +295,8 @@ class TurnProcessor {
      * @param {Object} [origen] - { castId } (Congelado no se rompe con el daño de su propio cast)
      */
     _aplicarDaño(mecanica, caster, target, hechizo, session, origen = {}) {
+        // Disonancia (11.2): un golpe dirigido a una criatura incapacitada protegida va a su protector
+        if (Dis.activo(session) && caster?.isNPC) target = Dis.redirigir(session, target)
         // Estasis: inmunidad total
         if (tieneInmunidad(target, "todo")) {
             return { cantidad: 0, esCritico: false, tipoElemental: "Neutro", inmune: true };
@@ -348,8 +355,17 @@ class TurnProcessor {
         const guardiaAntigua = (target.defenseActual || 0) * BALANCE.GUARDIA_POR_PUNTO;
         const reduccion = Math.min(BALANCE.REDUCCION_TECHO_TOTAL, reduccionPorDefensa(puntosDefensa) + guardiaAntigua + Math.max(0, modsTarget.defensa));
         cantidad = Math.max(1, Math.round(cantidad * (1 - reduccion)));
+        // Disonancia: daño infligido (Remanente ×1.2, mirada fija contra Difuso −20%) y recibido
+        // (Mirar, Proteger, Falso Pasivo; producto con tope ×3.0). Proteger + Defender reemplaza la Guardia.
+        let reemplazaGuardia = false
+        if (Dis.activo(session)) {
+            const fInf = Dis.multiplicadorDanioInfligido(session, caster, target)
+            const rec = Dis.multiplicadorDanioRecibido(session, target, caster)
+            reemplazaGuardia = rec.reemplazaGuardia
+            if (fInf !== 1 || rec.factor !== 1) cantidad = Math.max(1, Math.round(cantidad * fInf * rec.factor))
+        }
         // Guardia (univ-001 / "Defenderse"): ~50% durante su turno de duración
-        if (modsTarget.guardia) cantidad = Math.max(1, Math.round(cantidad * (1 - modsTarget.guardia)));
+        if (modsTarget.guardia && !reemplazaGuardia) cantidad = Math.max(1, Math.round(cantidad * (1 - modsTarget.guardia)));
         // La guardia antigua se consume con el primer golpe recibido
         if (target.defenseActual) target.defenseActual = 0;
         // Combo: mientras el enemigo no acierte lo que vas a hacer, tus golpes y hechizos pegan el doble
@@ -366,6 +382,10 @@ class TurnProcessor {
         const tipoDanio = mecanica.tipoDanio ?? hechizo?.tipoDanio ?? (mecanica.esFisico ? "fisico" : "magico")
         const aplicado = target.aplicarDaño(cantidad, { ...origen, tipo: tipoDanio, sesion: session })
         if (caster) caster.damageDealt = (caster.damageDealt || 0) + aplicado
+        if (Dis.activo(session)) {
+            if (target.dis) Dis.alDaniarEnemigo(session, target, aplicado, caster)                 // Pasivo, Cría, muerte, Remanente
+            else if (!target.isNPC && caster?.isNPC) Dis.alGolpearJugador(session, target, caster)  // Remanente +5, Falso Pasivo
+        }
         // El log de "derrota" se registra después del log del ataque en _verificarYRegistrarDerrotas
 
         return { cantidad: aplicado, esCritico, tipoElemental }
@@ -462,6 +482,10 @@ class TurnProcessor {
                 // ── Ataque básico (Golpe: vía movimiento) ────────────────
                 case 'attack': {
                     if (R.estaRobado(caster, "attack")) return { success: false, message: R.MENSAJE }
+                    if (Dis.activo(session)) {
+                        const bloqueo = Dis.motivoBloqueoProtegiendo(caster, { tipo: "attack" })
+                        if (bloqueo) return { success: false, message: bloqueo }
+                    }
                     const ev = evaluarCasteo(caster, ACCIONES.GOLPE)
                     if (!ev.ok) return { success: false, message: `No puedes golpear: ${ev.motivo}.` }
 
@@ -526,6 +550,7 @@ class TurnProcessor {
                     const ev = evaluarCasteo(caster, ACCIONES.GUARDIA)
                     if (!ev.ok) return { success: false, message: `No puedes cubrirte: ${ev.motivo}.` }
                     session.resolverTurnoExitoso?.(caster.ID);
+                    if (Dis.activo(session)) Dis.alDefender(session, caster)   // cancela el aviso de Desfase (PROPUESTA)
                     this._registrarAccion(caster, { categoria: "guardia", clave: "defend" }, session);
                     aplicarEfecto({ sesion: session, caster, target: caster, efecto: { tipo: "guardia", nombre: "Guardia", valor: GUARDIA.REDUCCION, duracion: GUARDIA.DURACION } })
                     const porcentaje = `${Math.round(GUARDIA.REDUCCION * 100)}%`
@@ -575,6 +600,17 @@ class TurnProcessor {
                     }
                 }
 
+                // ── Disonancia: Mirar, Actuar, Afinar, Proteger, Dejar ir, Huir ──
+                // consumeTurno: false → quien llama NO avanza el compás (el jugador sigue en su turno)
+                case 'mirar':
+                case 'actuar':
+                case 'afinar':
+                case 'proteger':
+                case 'dejar_proteger':
+                case 'dejar_ir':
+                case 'huir':
+                    return this._resolverDisonancia(session, caster, accion)
+
                 default:
                     return { success: false, message: "Acción desconocida" }
             }
@@ -583,6 +619,37 @@ class TurnProcessor {
             console.error("Error en TurnProcessor.resolveAction:", error)
             return { success: false, message: "Error interno al procesar la acción" }
         }
+    }
+
+    /**
+     * Comandos de Disonancia (Mirar, Actuar, Afinar, Proteger, Dejar ir, Huir). Solo jugadores y
+     * solo con el módulo activo. `consumeTurno: false` → el jugador sigue en su turno.
+     * @param {{ tipo: string, targetId?: string, postura?: string, accionId?: string }} accion
+     */
+    _resolverDisonancia(session, caster, accion) {
+        if (!Dis.activo(session) || caster.isNPC) return { success: false, message: "Eso no está disponible en este combate." }
+        let r
+        switch (accion.tipo) {
+            case "mirar": r = Dis.cambiarMirada(session, caster, { postura: accion.postura, objetivoId: accion.targetId }); break
+            case "actuar": r = Dis.actuar(session, caster, accion.accionId, accion.targetId, { tieneInstrumento: caster.tieneInstrumento === true }); break
+            case "afinar": r = Dis.afinar(session, caster, accion.targetId); break
+            case "proteger": r = Dis.proteger(session, caster, accion.targetId); break
+            case "dejar_proteger": r = Dis.dejarProteger(session, caster); break
+            case "dejar_ir": r = { ...Dis.dejarIr(session), consumeTurno: true }; break
+            case "huir": {
+                const h = require("../Disonancia/integracion").huirEnCombate(session, caster)
+                r = { ok: h.success, motivo: h.message, consumeTurno: true, huyo: h.huyo }
+                break
+            }
+        }
+        if (!r?.ok) return { success: false, message: r?.motivo || "No se pudo realizar la acción." }
+        const consumeTurno = r.consumeTurno !== false
+        if (consumeTurno) {
+            session.resolverTurnoExitoso?.(caster.ID)
+            this._registrarAccion(caster, { categoria: "disonancia", clave: accion.tipo }, session)
+        }
+        this._verificarYRegistrarDerrotas(session, caster)
+        return { success: true, tipo: accion.tipo, caster, consumeTurno, resultado: r, gameOver: session.combateTerminado() }
     }
 
     // ─── Fin de turno y compás ────────────────────────────────────────────────
@@ -597,6 +664,7 @@ class TurnProcessor {
                 danio: (pj, valor, eff) => {
                     const aplicado = pj.aplicarDaño(valor, { periodico: true, tipo: eff.tipoDanio, sesion: session });
                     if (!aplicado) return;
+                    if (Dis.activo(session) && pj.dis) Dis.alDaniarEnemigo(session, pj, aplicado, session.getCombatiente(eff.fuente));
                     session.addLog("efecto_periodico", {
                         personaje: pj.Nombre,
                         valor: aplicado,
@@ -627,6 +695,8 @@ class TurnProcessor {
 
         caster.bolitaPos = caster.valorCompas;
         session.actuaronEsteSubturno.add(caster.ID);
+        delete caster._disTurnoIniciado;   // Disonancia: el próximo turno vuelve a tirar Desfase y renueva la mirada gratis
+        delete caster._menuInstinto;       // el siguiente turno empieza en el panel principal
     }
 
     /**
@@ -711,6 +781,27 @@ class TurnProcessor {
             return true
         }
 
+        // Disonancia: ciclo del enemigo (Señal / Ventana / Pasivo / incapacitado no atacan), Rechazo,
+        // Señal de ruptura y Desprendimiento; si ataca, el objetivo lo fija la regla 9.2.
+        if (actor.isNPC && Dis.activo(session) && actor.dis) {
+            const t = Dis.turnoEnemigo(session, actor)
+            if (!t.actua) {
+                session.emit('actualizarUI')
+                this._procesarFinDeAccion(session, actor)
+                return true
+            }
+            session._disObjetivo = t.objetivo ?? null
+        }
+
+        // Disonancia: inicio del turno del jugador (mirada gratis, intento de afinar, Desfase)
+        if (!actor.isNPC && Dis.activo(session) && !actor._disTurnoIniciado) {
+            actor._disTurnoIniciado = true
+            if (Dis.inicioTurnoJugador(session, actor).aturdido) {
+                this._procesarFinDeAccion(session, actor)
+                return true
+            }
+        }
+
         if (actor.isNPC) {
             // Siempre se redibuja ANTES de que el NPC piense: el jugador ve su acción resuelta y
             // "X está pensando..." en lugar de un mensaje congelado que luego salta con las dos
@@ -723,7 +814,11 @@ class TurnProcessor {
             await new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * 1000) + 2000))
             session.npcPensando = null
             const NpcAi = require("./npcAi")
-            await NpcAi.executeTurn(session, actor)
+            try {
+                await NpcAi.executeTurn(session, actor)
+            } finally {
+                session._disObjetivo = null
+            }
             this._verificarYRegistrarDerrotas(session, actor)
             session.emit('actualizarUI')
             this._procesarFinDeAccion(session, actor)
@@ -822,6 +917,12 @@ class TurnProcessor {
         // Fuera de combate llega el documento del alma: se usa un combatiente temporal para aplicar efectos
         if (!session && caster && typeof caster.aplicarCuracion !== 'function') {
             caster = new Personaje(Number(caster._id ?? caster.ID), caster);
+        }
+
+        // Disonancia: mientras protege no puede usar objetos (PROPUESTA, 11.2 no los enumera)
+        if (Dis.activo(session) && !caster?.isNPC) {
+            const bloqueo = Dis.motivoBloqueoProtegiendo(caster, { tipo: "item" })
+            if (bloqueo) return { success: false, message: bloqueo }
         }
 
         // Usar un objeto exige movimiento (III.E). Fuera de combate los estados no cuentan.
@@ -1285,6 +1386,11 @@ class TurnProcessor {
             return { success: false, message: "No se pudo encontrar el hechizo seleccionado." };
         }
         if (R.estaRobado(caster, R.claveHechizo(hechizo._id))) return { success: false, message: R.MENSAJE };
+        // Proteger: solo hechizos de un turno y a distancia
+        if (Dis.activo(session) && !caster.isNPC) {
+            const bloqueo = Dis.motivoBloqueoProtegiendo(caster, { tipo: "spell", hechizo: normalizarHechizo(hechizo) ?? hechizo })
+            if (bloqueo) return { success: false, message: bloqueo }
+        }
 
         if (session && !caster.isNPC) {
             session.lastSpellOrItemUser = caster.ID;
@@ -1424,7 +1530,9 @@ class TurnProcessor {
 
     /** Tira la probabilidad final, aplica el desvío y resuelve el hechizo. */
     _resolverLanzamiento(session, caster, hechizo, evaluacion, objetivosDamage, objetivosHealing, castId) {
-        if (Math.random() > evaluacion.pFinal) {
+        // Disonancia del jugador: los tramos Leve/Medio/Alto suman puntos de fallo (PROPUESTA 15.5)
+        const falloDis = Dis.activo(session) && caster?.disJugador ? Dis.jugador.falloHechizoExtra(caster.disJugador) / 100 : 0
+        if (Math.random() > evaluacion.pFinal - falloDis) {
             // El hechizo falla: maná ya gastado, pero el lanzamiento se interrumpió
             session?.addLog("objeto", {
                 autor: caster.Nombre,

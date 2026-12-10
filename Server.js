@@ -1514,6 +1514,8 @@ function normalizeNpc(npc) {
         heraldo: npc.heraldo === true || String(npc.Type || "").toLowerCase() === "heraldo",
         // Habilidad única del NPC (functions/Duelo/habilidadesNPC): solo valores conocidos
         habilidadUnica: require("./functions/Duelo/habilidadesNPC").HABILIDADES.includes(npc.habilidadUnica) ? npc.habilidadUnica : null,
+        // Disonancia en combate: { plantilla, modificadores, grado, dBase, lider } o null (no disonante)
+        disonancia: require("./functions/Disonancia/plantillas").sanitizarDisDatos(npc.disonancia),
         restrictions: {
             fe_min: npc.restrictions?.fe_min ? new Int32(Number(npc.restrictions.fe_min)) : new Int32(0),
             fe_max: npc.restrictions?.fe_max ? new Int32(Number(npc.restrictions.fe_max)) : new Int32(0),

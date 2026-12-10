@@ -470,6 +470,14 @@ module.exports = crearBoton({
 
                 sesion.addLog("inicio", "El duelo ha comenzado")
 
+                // Disonancia: si algún NPC enemigo es disonante, la sala funciona como un combate de
+                // exploración, pero nada de la Disonancia queda de forma permanente
+                const datosNPC = new Map(todosCombatientesCache
+                    .filter(([id, data]) => data.isNPC || id.startsWith("NPC-"))
+                    .map(([id, data]) => [String(id), npcPreparados.get(id) ?? data]))
+                const disActiva = require("../../../functions/Disonancia/integracion")
+                    .prepararCombateSala({ sesion, datosNPC, souls: soulsFrescos })
+
                 await interaction.editReply({
                     content: `⚔️ ¡El combate ha comenzado! Canal Espectador: <#${channelCombate.id}>`
                 })
@@ -484,6 +492,11 @@ module.exports = crearBoton({
                 if (firstActor && (firstActor.isNPC || firstActor.activeCast)) {
                     await TurnProcessor.advanceCompas(sesion, null)
                 } else {
+                    // Disonancia: el primer turno del jugador también arranca su estado de turno
+                    if (disActiva && firstActor && !firstActor.isNPC) {
+                        firstActor._disTurnoIniciado = true
+                        require("../../../functions/Disonancia").inicioTurnoJugador(sesion, firstActor)
+                    }
                     sesion.iniciarWatchdogTurno(client);
                 }
             }

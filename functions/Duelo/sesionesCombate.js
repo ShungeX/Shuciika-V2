@@ -199,6 +199,8 @@ class sesionesCombate extends EventEmitter{
 
         // Avanzar el turno del combatiente inactivo
         this.actuaronEsteSubturno.add(actorId);
+        delete actor._disTurnoIniciado;   // Disonancia: el siguiente turno vuelve a empezar limpio
+        delete actor._menuInstinto;
         if (actor.bolitaPos !== undefined) actor.bolitaPos = actor.valorCompas;
 
         // Verificar si la inactividad causó la eliminación del equipo por AFK
@@ -298,6 +300,9 @@ class sesionesCombate extends EventEmitter{
     }
 
     checkGameOver() {
+        // Disonancia (21.4): sin jugadores en juego, las criaturas incapacitadas no sobreviven
+        const Dis = require("../Disonancia")
+        if (Dis.activo(this)) Dis.sesion.alSalirJugador(this)
         const condicion = this._evaluarCondicionVictoria()
         if (!condicion.terminado) return { gameOver: false }
 
@@ -329,7 +334,8 @@ class sesionesCombate extends EventEmitter{
             };
         }
 
-        const equipoFuera = (equipo) => equipo.every(c => c.defeated || this.esAFK(c.ID));
+        // Una criatura incapacitada por Desprendimiento no pelea: no sostiene a su bando
+        const equipoFuera = (equipo) => equipo.every(c => c.defeated || this.esAFK(c.ID) || c.dis?.estado === "incapacitado");
         const equipoTieneJugadorActivo = (equipo) => equipo.some(c => !c.defeated && !this.esAFK(c.ID) && (c.isNPC || this.obtenerTurnosSaltados(c.ID) === 0));
 
         switch (this.type) {
@@ -359,6 +365,9 @@ class sesionesCombate extends EventEmitter{
     }
 
     cerrarRonda() {
+        // Disonancia: fin de ronda (Pasivo, ritmo, exposición del jugador) antes de cambiar de ronda
+        const Dis = require("../Disonancia")
+        if (Dis.activo(this)) Dis.finRonda(this)
         this.addLog("ronda_fin", {
             textoLog: `La ronda ${this.ronda} ha finalizado.`
         });
@@ -415,6 +424,8 @@ class sesionesCombate extends EventEmitter{
                 }
             }
         })
+        // Disonancia: el ciclo de cada enemigo avanza una vez por ronda (decisión de Angel)
+        if (Dis.activo(this)) Dis.inicioRonda(this)
     }
 
     // Agrega una línea al log del combate

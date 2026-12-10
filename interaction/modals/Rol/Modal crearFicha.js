@@ -692,6 +692,14 @@ module.exports = crearModal({
 
                 const historia = interaction.fields.getTextInputValue("historiapj")
 
+                // En corrección, un modal vacío no debe borrar la historia existente
+                if (!historia.trim()) {
+                    const pjActual = await Cachedb.findOne({ _id: interaction.user.id }, { projection: { historia: 1, status: 1 } })
+                    if (pjActual?.status?.estado === "solicita_cambio" && pjActual?.historia) {
+                        return interaction.reply({ content: "Dejaste la historia vacía (・・;)\n-# Si no quieres cambiarla, vuelve a abrirla y envíala tal como está.", flags: ["Ephemeral"] })
+                    }
+                }
+
                 try {
                     cacheCharacter.historia = historia
                     await Cachedb.updateOne({ _id: interaction.user.id }, {

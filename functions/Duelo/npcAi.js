@@ -495,6 +495,13 @@ class NpcAi {
         const enemigos = esEquipo1 ? session.teams[1] : session.teams[0];
 
         let pool = [];
+        // Disonancia (9.2): el objetivo del enemigo lo fija la regla Provocar > incapacitado >
+        // protector > aleatorio (Disonancia.seleccionarObjetivo), sin aggro.
+        const forzado = targetType === "enemigos" ? session._disObjetivo : null;
+        if (forzado && !forzado.defeated) {
+            const resto = enemigos.filter(c => !c.defeated && c !== forzado && c.dis?.estado !== "incapacitado");
+            return [forzado, ...resto.sort(() => Math.random() - 0.5)].slice(0, count);
+        }
         if (targetType === "enemigos") {
             pool = filtrarProvocados(enemigos.filter(c => !c.defeated));
         } else if (targetType === "aliados") {

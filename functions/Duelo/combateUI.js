@@ -429,7 +429,10 @@ class CombatUI {
         const mensajeAmbiente = this.mensajeAmbiente(sesion, actor[0] || actor)
         const turnoActual = sesion.getCurrentActor() || { Nombre: "Ninguno", ID: null, avatarURL: "https://i.pinimg.com/736x/bc/30/6b/bc306bced5860828cf4f38273805a607.jpg" }
 
-        const rivalesArray = this._listaPersonajes(rivales || [])
+        // Disonancia: sin Mirar fijo el HP de un NPC solo se muestra como pista cualitativa
+        const Dis = require("../Disonancia")
+        const conDis = Dis.activo(sesion) && !Array.isArray(actor)
+        const rivalesArray = conDis ? this.listaRivalesDisonancia(sesion, actor, rivales || []) : this._listaPersonajes(rivales || [])
 
         const labelRivalesFinal = labelRivales ? `### ${labelRivales}` : `### ${(rivales && rivales.length > 1) ? "Tus rivales" : "Tu rival"}`
         const formatStatsRivales = statsRivales ? `${statsRivales}` : rivalesArray
@@ -439,6 +442,7 @@ class CombatUI {
             `-# ${barraCustom(actor.HP, actor.stats?.hpMax ?? actor.HP, 1, 10)}` +
             `\n-# Mana: ${barraCustom(actor.Mana, actor.stats?.manaMax ?? actor.Mana, 2, 5)}` +
             this.lineaContenedor(actor) +
+            (conDis ? this.lineaDisonanciaJugador(actor) : "") +
             `\n\nEfectos: ${this.formatEfectos(actor, sesion)}`
         const statsConEquipo = `${formatStatsPlayer}${this.lineaAliados(sesion, actor)}`
 
@@ -567,11 +571,144 @@ class CombatUI {
             const max = a.stats?.hpMax ?? a.HP
             // barraCustom ya escribe la vida actual/máxima al final de la barra
             const estado = (a.defeated || a.HP <= 0)
-                ? "💀 *derrotado*"
+                ? (a.dis?.estado === "afinado" ? "✨ *afinada*" : "💀 *derrotado*")
                 : barraCustom(a.HP, max, 1, 5)
-            return `- -# **${a.Nombre}**: ${estado}`
+            // Disonancia: criatura incapacitada por Desprendimiento (no actúa; hay que protegerla)
+            let extra = ""
+            if (a.dis?.estado === "incapacitado" && !a.defeated) {
+                const prot = require("../Disonancia").protegerMod.protectorDe(sesion, a.ID)
+                extra = prot ? ` · *protegida por ${prot.Nombre}*` : " · *incapacitada, sin protección*"
+            }
+            return `- -# **${a.Nombre}**: ${estado}${extra}`
         })
         return `\n\n-# **Tu equipo**\n${lineas.join("\n")}`
+    }
+
+    // ─── Disonancia en combate (functions/Disonancia) ────────────────────────
+
+    /** Barra de texto simple: ▰▰▱▱▱ actual/máx. */
+    _barraDis(valor, max, tam = 5) {
+        const llenos = max > 0 ? Math.max(0, Math.min(tam, Math.round((valor / max) * tam))) : 0
+        return `${"▰".repeat(llenos)}${"▱".repeat(tam - llenos)} ${Math.round(valor)}/${Math.round(max)}`
+    }
+
+    /** En combate solo se ve la barra D_j (la D_base solo fuera de combate, DECIDIDO). */
+    lineaDisonanciaJugador(actor) {
+        const e = actor?.disJugador
+        if (!e) return ""
+        const Dis = require("../Disonancia")
+        const fuera = actor.disCombate?.fuera ? " · *fuera del combate*" : ""
+        return `\n-# Disonancia: ${this._barraDis(e.dj, Dis.jugador.umbral(e.dBase), 5)}${fuera}`
+    }
+
+    /** Rivales: con Mirar fijo, todo (HP, D, Arraigo, estado); sin fijar, solo la pista de HP. */
+    listaRivalesDisonancia(sesion, actor, rivales) {
+        const Dis = require("../Disonancia")
+        const iconos = { pasivo: "🕊️ en calma", vacilante: "🌀 vacilante", afinado: "✨ afinado", dejado: "🕊️ se aleja", muerto: "💀", destruido: "💨 deshecho" }
+        return rivales.map(r => {
+            const levelTag = etiquetaPoder(r, "Lv")
+            if (r.defeated && r.dis) return `❧ **${r.Nombre}**: ${iconos[r.dis.estado] ?? "💀"}`
+            if (r.defeated) return `❧ **${r.Nombre} (${levelTag})**: 💀`
+            const info = Dis.infoObjetivo(sesion, actor, r)
+            if (!info.completa) {
+                const fijo = actor?.disCombate?.mirada?.postura === "lado" ? " · 👁️ de reojo" : ""
+                return `❧ **${r.Nombre} (${levelTag})**:\n-# *${info.pista}*${fijo}`
+            }
+            let s = `❧ **${r.Nombre} (${levelTag})** · 👁️ *mirada fija*\n-# ${barraCustom(info.hp, info.hpMax, 1, 10)}`
+            if (info.dMax) s += `\n-# Disonancia: ${this._barraDis(info.d, info.dMax, 5)}`
+            if (info.arraigoTexto) s += `\n-# Arraigo: ${info.arraigoTexto}`
+            if (info.estado && iconos[info.estado]) s += `\n-# Estado: ${iconos[info.estado]}`
+            if (info.clase === "B") s += "\n-# *No se puede afinar: solo destruir.*"
+            if (info.aviso) s += `\n-# *${info.aviso}*`
+            return s
+        }).join("\n")
+    }
+
+    /** Botones de Disonancia del panel principal: Actuar, Afinar, Proteger / Dejar de proteger y Dejar ir. */
+    botonesDisonancia(sesion, actor) {
+        const Dis = require("../Disonancia")
+        if (!Dis.activo(sesion) || !actor?.disCombate || actor.isNPC) return []
+        const id = (accion) => crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: [accion, `${sesion.sessionId}`] })
+        const c = actor.disCombate
+        const enemigos = Dis.sesion.enemigosActivos(sesion)
+        const afinables = enemigos.filter(e => e.dis?.clase === "A")
+        const incaps = Dis.sesion.incapacitados(sesion).filter(i => !Dis.protegerMod.protectorDe(sesion, i.ID))
+        // Mirar no va aquí: está dentro de Instinto
+        const fila = [
+            { type: 2, style: 2, label: "Actuar", emoji: { name: "🎵" }, disabled: false, custom_id: id("dis_actuar") },
+            { type: 2, style: 3, label: "Afinar", emoji: { name: "✨" }, disabled: c.afinoEsteTurno || !afinables.length || !Dis.jugador.puedeAfinar(actor.disJugador), custom_id: id("dis_afinar") },
+            c.protegiendo
+                ? { type: 2, style: 2, label: "Dejar de proteger", emoji: { name: "🛡️" }, disabled: false, custom_id: id("dis_dejar_proteger") }
+                : { type: 2, style: 2, label: "Proteger", emoji: { name: "🛡️" }, disabled: !incaps.length, custom_id: id("dis_proteger") },
+        ]
+        // Huir no va aquí: está dentro de Instinto (solo en exploración)
+        if (Dis.puedeDejarIr(sesion)) {
+            fila.push({ type: 2, style: 3, label: "Dejar ir", emoji: { name: "🕊️" }, disabled: false, custom_id: id("dis_dejar_ir") })
+        }
+        return fila
+    }
+
+    /**
+     * Selector de Disonancia ('mirar' | 'actuar' | 'afinar' | 'proteger'). Lo resuelve
+     * interaction/selectMenus/Rol/DuelDisonancia.js.
+     * @returns {Object[]|string} componentes, o un texto si no hay opciones
+     */
+    buildDisMenu(sesion, actor, tipo) {
+        const Dis = require("../Disonancia")
+        const { ACCIONES_ACTUAR } = Dis.plantillas
+        const enemigos = Dis.sesion.enemigosActivos(sesion)
+        let titulo, placeholder, opciones = []
+        if (tipo === "mirar") {
+            titulo = "### Mirar\n-# Un cambio gratis por turno. Con la mirada fija ves todo de tu objetivo, mientras lo mantengas."
+            placeholder = "¿Hacia dónde miras?"
+            opciones = [
+                ...enemigos.map(e => ({ label: `Fijar la mirada en ${e.Nombre}`.substring(0, 100), value: `fijo*${e.ID}`, emoji: { name: "👁️" } })),
+                { label: "Mirar de reojo (de lado)", value: "lado", emoji: { name: "↪️" } },
+                { label: "Relajar la mirada", value: "neutral", emoji: { name: "😌" } },
+            ]
+        } else if (tipo === "actuar") {
+            titulo = "### Actuar\n-# Consume tu turno. Fija la mirada en alguien para ver sus acciones propias."
+            placeholder = "¿Qué haces?"
+            opciones = Dis.accionesDisponibles(sesion, actor).map(a => ({
+                label: ACCIONES_ACTUAR[a]?.nombre ?? a,
+                value: a,
+                description: ACCIONES_ACTUAR[a]?.distancia === "cercana" ? "Cercana" : "A distancia",
+            }))
+        } else if (tipo === "afinar") {
+            titulo = "### Afinar\n-# Consume tu turno. Un intento por turno."
+            placeholder = "¿A quién intentas afinar?"
+            opciones = enemigos.filter(e => e.dis?.clase === "A").map(e => ({ label: e.Nombre.substring(0, 100), value: String(e.ID), emoji: { name: "✨" } }))
+        } else if (tipo === "proteger") {
+            titulo = "### Proteger\n-# Recibes los golpes dirigidos a la criatura. Solo puedes usar hechizos de un turno, Defender y Actuar a distancia."
+            placeholder = "¿A quién proteges?"
+            opciones = Dis.sesion.incapacitados(sesion)
+                .filter(i => !Dis.protegerMod.protectorDe(sesion, i.ID))
+                .map(i => ({ label: i.Nombre.substring(0, 100), value: String(i.ID), emoji: { name: "🛡️" } }))
+        }
+        if (!opciones.length) return "No hay opciones disponibles ahora mismo."
+        return [{
+            type: 17, accent_color: null, spoiler: false,
+            components: [
+                { type: 10, content: titulo },
+                { type: 14, divider: true, spacing: 1 },
+                {
+                    type: 1,
+                    components: [{
+                        type: 3,
+                        custom_id: crearCustomId({ action: "DuelDisonancia", userId: actor.ownerId, characterId: actor.ID, extras: [`${sesion.sessionId}`, tipo] }),
+                        options: opciones.slice(0, 25).map(o => ({ ...o, default: false })),
+                        placeholder, min_values: 1, max_values: 1, disabled: false,
+                    }]
+                },
+                {
+                    type: 1,
+                    components: [{
+                        type: 2, style: 4, label: "Cancelar", emoji: null, disabled: false,
+                        custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["cancelar", `${sesion.sessionId}`] }),
+                    }]
+                }
+            ]
+        }]
     }
 
     /**
@@ -678,7 +815,7 @@ class CombatUI {
             componente = !esGrupo
                 ? plantillasDuelo.endEspectador1vs1(sesion, ladoA[0], ladoB[0], context, message, rewardsMap)
                 : plantillasDuelo.endEspectadorNvsN(sesion, ladoA, ladoB, context, message, rewardsMap)
-            return componente
+            return this._agregarResumenDisonancia(sesion, componente)
         } else {
             let rivales;
             if (esEmpate) {
@@ -688,7 +825,7 @@ class CombatUI {
                 rivales = esGanador ? lossList : winList;
             }
             componente = plantillasDuelo.endGameDuel(sesion, combatiente, winList, rivales, context, message, rewardsMap)
-            return componente
+            return this._agregarResumenDisonancia(sesion, componente)
         }
     }
 
@@ -1003,52 +1140,126 @@ class CombatUI {
         const R = require("./habilidadesNPC/robos")
         const visible = (b) => !(b.custom_id.includes("-attack-") && R.estaRobado(actor, "attack"))
             && !(b.custom_id.includes("-defend-") && R.estaRobado(actor, "defend"))
+        // Disonancia: mientras protege no puede Atacar (11.2)
+        const protegiendo = Boolean(actor.disCombate?.protegiendo)
+        const Dis = require("../Disonancia")
 
+        // ── Submenú Instinto: Atacar, Defenderse, Inventario, Mirar (con Disonancia) y Huir (o
+        // Rendirse si no hay Huir).
+        // "Regresar" va en otra fila para no pulsar Rendirse/Huir por error.
+        if (actor._menuInstinto) {
+            const huir = this.huirDisponible(sesion, actor)
+            const salida = huir
+                ? {
+                    type: 2, style: 4, label: "Huir", emoji: { name: "💨" },
+                    disabled: protegiendo,
+                    custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["dis_huir", `${sesion.sessionId}`] })
+                }
+                : {
+                    type: 2, style: 4,
+                    label: "Rendirse",
+                    emoji: { name: "whiteflagpepo", id: "1370631336536047737" },
+                    // Tras la Ruptura del Anfitrión no se puede huir
+                    disabled: restrictions.Surrender === true || sesion?.sinRendicion === true,
+                    custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-surrender-${sesion.sessionId}`
+                }
+            return [
+                { type: 14, divider: true, spacing: 1 },
+                {
+                    type: 1,
+                    components: [
+                        {
+                            type: 2, style: 2,
+                            label: "Atacar",
+                            emoji: { name: "sword", id: "1370631600454504498" },
+                            disabled: restrictions.Attack === true || sinMovimiento || protegiendo,
+                            custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-attack-${sesion.sessionId}`
+                        },
+                        {
+                            type: 2, style: 2,
+                            label: "Defenderse",
+                            emoji: { name: "yellowShield", id: "1370631300616159233" },
+                            disabled: restrictions.Defend === true || sinMovimiento,
+                            custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-defend-${sesion.sessionId}`
+                        },
+                        {
+                            type: 2, style: 2,
+                            label: (sesion?.type === "exploration" || sesion?.duelType === "exploration" || sesion?.isExploracion === true) ? "Mochila" : "Inventario",
+                            emoji: { name: "EmuNui", id: "1370631281028890727" },
+                            disabled: restrictions.Bag === true || sinMovimiento,
+                            custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-bag-${sesion.sessionId}`
+                        },
+                        // Mirar es gratis (1 cambio por turno): tras elegir, el panel sigue en Instinto
+                        ...(Dis.activo(sesion) && actor.disCombate ? [{
+                            type: 2, style: 1, label: "Mirar", emoji: { name: "👁️" }, disabled: false,
+                            custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["dis_mirar", `${sesion.sessionId}`] })
+                        }] : []),
+                        salida,
+                    ].filter(visible)
+                },
+                {
+                    type: 1,
+                    components: [{
+                        type: 2, style: 2, label: "Regresar", emoji: { name: "↩️" }, disabled: false,
+                        custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["instinto_regresar", `${sesion.sessionId}`] })
+                    }]
+                }
+            ]
+        }
+
+        // ── Panel principal: Instinto, Hechizos y (con Disonancia) Actuar, Afinar, Proteger
+        const principales = [
+            {
+                type: 2, style: 2, label: "Instinto", emoji: { name: "🐾" }, disabled: false,
+                custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["instinto", `${sesion.sessionId}`] })
+            },
+            {
+                type: 2, style: 2,
+                label: "Hechizos",
+                emoji: { name: "SpellBook", id: "1370631319910092811" },
+                disabled: restrictions.Spells === true,
+                custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-spells-${sesion.sessionId}`
+            },
+            ...(Dis.activo(sesion) ? this.botonesDisonancia(sesion, actor) : []),
+        ]
+        const filas = []
+        for (let i = 0; i < principales.length; i += 5) filas.push({ type: 1, components: principales.slice(i, i + 5) })
         return [
             { type: 14, divider: true, spacing: 1 },
-            {
-                type: 1,
-                components: [
-                    {
-                        type: 2, style: 2,
-                        label: "Atacar",
-                        emoji: { name: "sword", id: "1370631600454504498" },
-                        disabled: restrictions.Attack === true || sinMovimiento,
-                        custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-attack-${sesion.sessionId}`
-                    },
-                    {
-                        type: 2, style: 2,
-                        label: "Defenderse",
-                        emoji: { name: "yellowShield", id: "1370631300616159233" },
-                        disabled: restrictions.Defend === true || sinMovimiento,
-                        custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-defend-${sesion.sessionId}`
-                    },
-                    {
-                        type: 2, style: 2,
-                        label: (sesion?.type === "exploration" || sesion?.duelType === "exploration" || sesion?.isExploracion === true) ? "Mochila" : "Inventario",
-                        emoji: { name: "EmuNui", id: "1370631281028890727" },
-                        disabled: restrictions.Bag === true || sinMovimiento,
-                        custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-bag-${sesion.sessionId}`
-                    },
-                    {
-                        type: 2, style: 2,
-                        label: "Hechizos",
-                        emoji: { name: "SpellBook", id: "1370631319910092811" },
-                        disabled: restrictions.Spells === true,
-                        custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-spells-${sesion.sessionId}`
-                    },
-                    {
-                        type: 2, style: 4,
-                        label: "Rendirse",
-                        emoji: { name: "whiteflagpepo", id: "1370631336536047737" },
-                        // Tras la Ruptura del Anfitrión no se puede huir
-                        disabled: restrictions.Surrender === true || sesion?.sinRendicion === true,
-                        custom_id: `DuelAct-${actor.ownerId}-${actor.ID}-surrender-${sesion.sessionId}`
-                    }
-                ].filter(visible)
-            },
+            ...filas,
             ...filaElemento
         ]
+    }
+
+    /**
+     * Resumen de Disonancia al final del combate: quién fue afinado y quién fue salvado (afinado
+     * tras destruir el Remanente que salió de su cuerpo). Va justo antes del pie "Finalizado en la ronda".
+     */
+    _agregarResumenDisonancia(sesion, componente) {
+        const Dis = require("../Disonancia")
+        if (!Dis.activo(sesion) || !Array.isArray(componente)) return componente
+        const criaturas = sesion.getAllCombatientes().filter(c => c.dis && c.dis.plantilla !== "remanente")
+        const afinados = criaturas.filter(c => c.dis.estado === "afinado" && !c.dis.desprendido).map(c => c.Nombre)
+        const salvados = criaturas.filter(c => c.dis.estado === "afinado" && c.dis.desprendido).map(c => c.Nombre)
+        if (!afinados.length && !salvados.length) return componente
+        const lineas = []
+        if (afinados.length) lineas.push(`-# ✨ **Afinado${afinados.length > 1 ? "s" : ""}:** ${afinados.join(", ")}`)
+        if (salvados.length) lineas.push(`-# 🛡️ **Salvado${salvados.length > 1 ? "s" : ""}:** ${salvados.join(", ")}`)
+        const bloque = [{ type: 10, content: lineas.join("\n") }, { type: 14, divider: true, spacing: 1 }]
+
+        // Justo después de la información del rival: antes del GIF final (o del pie, si no hay GIF)
+        const contenedor = componente.find(c => c?.type === 17) ?? null
+        const lista = contenedor?.components ?? componente
+        let i = lista.findIndex(c => c?.type === 12)
+        if (i < 0) i = lista.findIndex(c => c?.type === 10 && String(c.content || "").includes("Finalizado en la ronda"))
+        lista.splice(i >= 0 ? i : lista.length, 0, ...bloque)
+        return componente
+    }
+
+    /** Huir (Instinto) solo existe en exploración con Disonancia; en el resto se muestra Rendirse. */
+    huirDisponible(sesion, actor) {
+        const Dis = require("../Disonancia")
+        return Dis.activo(sesion) && String(sesion.type) === "exploration" && Boolean(actor?.disCombate) && !actor.isNPC
     }
 
     buildTarget(sesion, actor, rivales, action, spellId = null) {

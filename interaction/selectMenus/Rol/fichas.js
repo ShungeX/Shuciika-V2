@@ -104,7 +104,21 @@ const CONFIG_CAMPOS_MODAL = {
     },
 };
 
-function mostrarModalCampo(interaction, campoKey, config, esProfesor = false) {
+// Campo de CachePJ que guarda el valor de cada opción del modal (para precargarlo)
+const CAMPO_CACHEPJ = {
+    nombre: "nombre",
+    apodo: "apodo",
+    edad: "edad",
+    ciudadorg: "ciudadOrg",
+    apellido: "familia",
+    especialidades: "especialidad",
+    historia: "historia",
+    aspiracion: "aspiracion",
+    peso: "peso",
+    estatura: "estatura",
+};
+
+function mostrarModalCampo(interaction, campoKey, config, esProfesor = false, valorActual = null) {
     const modal = new ModalBuilder()
         .setTitle("Creacion de ficha")
         .setCustomId(crearCustomId({
@@ -134,6 +148,13 @@ function mostrarModalCampo(interaction, campoKey, config, esProfesor = false) {
     if (placeholder) input.setPlaceholder(placeholder);
     if (config.minLength) input.setMinLength(config.minLength);
     if (config.maxLength) input.setMaxLength(config.maxLength);
+
+    // Precargar el valor actual: permite corregir sin reescribir todo
+    // (y reenviar sin cambios cuando la administración lo permite)
+    const valorTexto = valorActual == null ? "" : String(valorActual);
+    if (valorTexto && (!config.maxLength || valorTexto.length <= config.maxLength)) {
+        input.setValue(valorTexto);
+    }
 
     const row = new ActionRowBuilder().addComponents(input);
     modal.addComponents(row);
@@ -505,7 +526,8 @@ module.exports = crearStringSelectMenu({
                     }
                 }
             }
-            return await mostrarModalCampo(interaction, selectedAction, configModal, esProfesor);
+            const valorActual = cachepj?.[CAMPO_CACHEPJ[selectedAction]];
+            return await mostrarModalCampo(interaction, selectedAction, configModal, esProfesor, valorActual);
         }
 
         // 2. Acciones interactivas que requieren el mensaje de previsualización temporal

@@ -57,8 +57,10 @@ test("Fase I: no ataca, solo «Te observa» y sus variantes; al 1% no muere y se
     assert.equal(s.sinRendicion, true)
     const r = await TurnProcessor.resolveAction(s, pj.ID, { tipo: "surrender" })
     assert.equal(r.success, false, "tras la Ruptura no se puede rendir")
+    pj._menuInstinto = true   // Rendirse vive dentro del submenú Instinto
     const fila = CombatUI.createActionButtons(s, pj)[1].components
     assert.equal(fila.find(b => b.label === "Rendirse").disabled, true)
+    delete pj._menuInstinto
     s.limpiarWatchdog()
 })
 
@@ -128,8 +130,11 @@ test("Fase III: roba lo que más usas; desaparece de tu interfaz; lo usa y te lo
     jefe.aplicarDaño(Math.ceil(jefe.HP * 0.4), { sesion: s })
     A.intentarRobo(s, jefe)
     assert.equal(R.estaRobado(pj, "attack"), true, "roba Atacar (lo más usado en 5 turnos)")
+    pj._menuInstinto = true   // Atacar vive dentro del submenú Instinto
     const fila = CombatUI.createActionButtons(s, pj)[1].components
+    assert.ok(fila.some(b => b.label === "Defenderse"), "el submenú Instinto está abierto")
     assert.ok(!fila.some(b => b.label === "Atacar"), "el botón desaparece")
+    delete pj._menuInstinto
     assert.equal((await TurnProcessor.resolveAction(s, pj.ID, { tipo: "attack", targetId: jefe.ID })).success, false)
     assert.equal(await A.usarRobado(s, jefe), true)
     assert.equal(R.estaRobado(pj, "attack"), false, "una vez usado, se devuelve")

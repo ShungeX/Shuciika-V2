@@ -120,6 +120,35 @@ module.exports = crearBoton({
                 return interaction.update({ components: componente, flags: ["IsComponentsV2"] })
             }
 
+            // ── Instinto: el panel cambia a Atacar / Defenderse / Inventario / Huir-Rendirse; Regresar vuelve
+            if (actions === "instinto" || actions === "instinto_regresar") {
+                actor._menuInstinto = actions === "instinto"
+                const componente = CombatUI.buildActorMessages(sesion, null, true, actor, rivales)
+                return interaction.update({ components: componente, flags: ["IsComponentsV2"] })
+            }
+
+            // ── Disonancia: Mirar / Actuar / Afinar / Proteger abren su selector (DuelDisonancia);
+            // Dejar de proteger, Huir y Dejar ir se resuelven aquí mismo.
+            if (["dis_mirar", "dis_actuar", "dis_afinar", "dis_proteger"].includes(actions)) {
+                const tipo = actions.slice(4)
+                const componente = CombatUI.buildDisMenu(sesion, actor, tipo)
+                if (typeof componente === "string") {
+                    return interaction.reply({ content: componente, flags: ["Ephemeral"] })
+                }
+                return interaction.update({ components: componente, flags: ["IsComponentsV2"] })
+            }
+
+            if (["dis_dejar_proteger", "dis_huir", "dis_dejar_ir"].includes(actions)) {
+                const resultado = await TurnProcessor.resolveAction(sesion, actor.ID, { tipo: actions.slice(4) })
+                if (!resultado.success) {
+                    return interaction.reply({ content: resultado.message, flags: ["Ephemeral"] })
+                }
+                await interaction.deferUpdate()
+                if (resultado.consumeTurno) await TurnProcessor.advanceCompas(sesion, actor)
+                else sesion.emit("actualizarUI")
+                return
+            }
+
             // Alma Desafinada: abrir el selector de elemento activo (el cambio lo resuelve DuelElemento)
             if (actions === "elemento") {
                 return interaction.update({ components: CombatUI.buildElementSelect(sesion, actor), flags: ["IsComponentsV2"] })

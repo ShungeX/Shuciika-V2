@@ -76,6 +76,9 @@ class duelManager {
             // Contenedores: desgaste y carga reales contra NPCs; en duelos vuelven al estado inicial
             await require("../Contenedores/servicio").persistirSesion(sesion).catch(e => console.error("[duelManager] Error al guardar los contenedores:", e.message));
 
+            // Disonancia: D_j de cada jugador (Soul.disonanciaJugador) y Recelo de la subzona
+            if (!sesion.modeTest) await require("../Disonancia/integracion").persistirSesion(sesion).catch(e => console.error("[duelManager] Error al guardar la Disonancia:", e.message));
+
             // 1. Mostrar estado de 0 HP y log de derrota "sucumbido 💀" en la UI regular
             await interfazCreate.update(sesion, this.client);
 

@@ -256,6 +256,11 @@ class ExploracionManager {
     async procesarExploracion({ client, interaction, character, soul, areaSelect, interact, userCache, exploracionCache, subzonaSelect, message }) {
         try {
             if (exploracionCache) {
+                // Disonancia: al dejar un Faro se recuerda el talismán; Huir pierde lo recogido después
+                if (exploracionCache.enFaro && exploracionCache.ultimoFaro) {
+                    await require("../Disonancia/integracion").registrarSalidaFaro(exploracionCache, soul?._id ?? character?._id)
+                        .catch(e => console.error("[Exploración] No se pudo registrar la salida del Faro:", e.message));
+                }
                 exploracionCache.enFaro = false;
             }
 
@@ -619,6 +624,8 @@ class ExploracionManager {
                 exploracionCache.profundidad = (exploracionCache.profundidad || 0) + 1;
                 exploracionCache.bloquearFaroSiguiente = true;
                 exploracionCache.enFaro = true;
+                // Disonancia: Huir vuelve a este Faro (el talismán se fotografía al salir de él)
+                exploracionCache.ultimoFaro = { profundidad: exploracionCache.profundidad };
                 eventMessage = await interfazCreate.faroExploración(client, interaction, areaSelect, soul);
                 break;
             }

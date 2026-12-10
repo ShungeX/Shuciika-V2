@@ -99,11 +99,14 @@ class RewardCalculator {
 
             const procesarCombatiente = async(combatiente, isWinner) => {
                 if(combatiente.isNPC) return;
+                // Disonancia: quien huye vuelve al último Faro sin recompensa del combate
+                if (combatiente.huyo) return;
 
                 // Un combatiente marcado afk: true cuenta como derrota personal para efectos de recompensas,
                 // sin importar si su equipo termina ganando o perdiendo el duelo.
+                // Igual quien salió por Disonancia: pierde la recompensa como en una derrota normal.
                 const esAFK = combatiente.afk === true || (sesion.esAFK && sesion.esAFK(combatiente.ID));
-                const esGanadorEfectivo = isWinner && !esAFK;
+                const esGanadorEfectivo = isWinner && !esAFK && !combatiente.sinRecompensa;
 
                 const historialPersonal = (sesion.historialAcciones || [])
                     .filter(a => a.ID === combatiente.ID)

@@ -451,6 +451,12 @@ async function startBattle(client, interaction, character, soul, enemy, data, ca
         sesion.state = "ACTIVO";
         sesion.addLog("inicio", "El duelo de exploración ha comenzado");
 
+        // Disonancia en combate: solo si el NPC trae `disonancia` (NPC.disonancia en Rol_db.NPCs)
+        const integracionDis = require("../Disonancia/integracion");
+        const disActiva = await integracionDis.prepararCombateExploracion({
+            sesion, enemy, soul, cache: exploracionCache, jugador: playerInstance, npc: npcInstance, character,
+        }).catch(e => { console.error("[battleExploration] No se pudo preparar la Disonancia:", e); return false; });
+
         // Reanudar la exploración cuando las recompensas ya estén calculadas.
         // Antes se esperaba un tiempo fijo (4.5-5.5s) y se leía sesion.rewardsMap, que muchas
         // veces aún no existía (animación 5s + escritura en BD) → "Sin recompensas adicionales".
@@ -471,6 +477,12 @@ async function startBattle(client, interaction, character, soul, enemy, data, ca
                 ]
             });
             if (updatedSoul) recargarEnergia(updatedSoul);
+
+            // Disonancia: quien huyó vuelve al último Faro (o termina la exploración si no hubo Faro)
+            if (sesion.disonancia?.huida && explorationCache) {
+                await volverDeHuida(client, interaction, explorationCache, updatedSoul || soul, sesion.disonancia.huida, charId);
+                return;
+            }
 
             const rewardData = sesion.rewardsMap || datos.rewards || datos.recompensas;
             const rewardText = formatRewardsText(rewardData, charId);
@@ -496,6 +508,11 @@ async function startBattle(client, interaction, character, soul, enemy, data, ca
         if (firstActor && (firstActor.isNPC || firstActor.activeCast)) {
             await TurnProcessor.advanceCompas(sesion, null);
         } else {
+            // Disonancia: el primer turno del jugador también arranca su estado de turno
+            if (disActiva && firstActor && !firstActor.isNPC) {
+                firstActor._disTurnoIniciado = true;
+                require("../Disonancia").inicioTurnoJugador(sesion, firstActor);
+            }
             // Sin esto el primer turno del jugador no tenía límite de tiempo
             sesion.iniciarWatchdogTurno(client);
         }
@@ -763,4 +780,42 @@ async function ejecutarBattleSwitch(client, interaction, enemyId, soul, action, 
     }
 }
 
-module.exports = { battleSwitch, startBattle, resumeExploration, formatRewardsText };
+/**
+ * Disonancia: tras huir con éxito de un combate con Disonancia. Vuelve al último Faro perdiendo
+ * lo recogido desde que salió de él; si en esta exploración no hubo Faro, termina como una
+ * rendición (el talismán pasa al inventario). Decisión de Angel, 2026-12-02.
+ */
+async function volverDeHuida(client, interaction, cache, soul, huida, charId) {
+    const integracion = require("../Disonancia/integracion");
+    const exploracionManager = require("./exploracionManager");
+    const res = await integracion.volverAlFaro(cache, charId, huida);
+    cache.enProceso = false;
+
+    if (!res) {
+        return exploracionManager.ejecutarAccionExploracion({ client, interaction, character: null, soul, areaSelect: cache.subzona, interact: "surrend" });
+    }
+
+    let messageObj = cache.message;
+    if (cache.message?.id && interaction.channel) {
+        messageObj = await interaction.channel.messages.fetch(cache.message.id).catch(() => cache.message);
+    }
+    const subzonaObj = await exploracionManager.obtenerSubzona(cache, cache.subzona).catch(() => null) || { nombre: cache.actualName };
+    const llevado = huida?.llevado ? `\n-# Llevas contigo a **${huida.llevado.nombre}**.` : "";
+    const perdidos = res.perdidos > 0
+        ? `\n-# En la carrera se te cayeron ${res.perdidos} objeto(s) que habías recogido desde el Faro.`
+        : "";
+    const aviso = [
+        { "type": 10, "content": "# Vuelves al último Faro" },
+        { "type": 10, "content": `-# Corres sin mirar atrás hasta ver su luz otra vez.${perdidos}${llevado}` },
+    ];
+    const intermedio = await exploracionManager.generateMessage(cache, soul, subzonaObj, aviso, true);
+    await editarOMandarMensaje(interaction, cache, messageObj, { components: intermedio, flags: ["IsComponentsV2"] });
+    await sleep(4000);
+
+    cache.enFaro = true;
+    cache.bloquearFaroSiguiente = true;
+    const faro = await require("../interfazCreate").faroExploración(client, interaction, cache.subzona, soul);
+    return editarOMandarMensaje(interaction, cache, messageObj, { components: faro, flags: ["IsComponentsV2"] });
+}
+
+module.exports = { battleSwitch, startBattle, resumeExploration, formatRewardsText, volverDeHuida };
