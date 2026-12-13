@@ -770,6 +770,13 @@ class DialogueSystem {
             return true;
         }
 
+        // Eventos grupales: sin interacción y con sinEsperar, el primer tramo del diálogo
+        // corre en segundo plano para que todos los participantes arranquen a la vez.
+        if (!interaction && options.sinEsperar) {
+            this.processNextStep(null, user).catch(err => console.error(`[dialogoManager] Error en '${dialogueId}' para ${user.id}:`, err));
+            return true;
+        }
+
         await this.processNextStep(interaction, user);
         return true;
     }

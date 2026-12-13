@@ -12,6 +12,7 @@ const TEXTOS = {
     cerrado: "*La ceremonia ya comenzó.*\n-# Ya no es posible unirse.",
     sin_personaje: "*La campana no reconoce tu presencia.*\n-# Necesitas un personaje activo para participar.",
     md_cerrado: "*Algo te impide cerrar los ojos.*\n-# Abre tus mensajes directos (MD) con el bot: la ceremonia llega por ahí.",
+    ya_desperto: "*Una estrella guarda aquello que resuena en tu alma.*\n-# Ya has despertado el poder de tu personaje...",
     error: "Este evento no está disponible ahora mismo 〒▽〒"
 };
 
@@ -29,8 +30,12 @@ module.exports = {
         },
 
         cerrar_ojos: async (ctx) => {
-            const { interaction, character } = ctx;
+            const { interaction, character, soul } = ctx;
             await interaction.deferReply({ flags: ["Ephemeral"] });
+            // La ceremonia lanza primer_despertar: quien ya despertó no lo repite (igual que la Campana de Resonancia)
+            if (soul?.isFinish) {
+                return interaction.editReply({ content: TEXTOS.ya_desperto }).catch(() => { });
+            }
             try {
                 const { codigo } = await eventosManager.apuntarUsuario("apertura", {
                     userId: interaction.user.id,

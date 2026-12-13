@@ -11,7 +11,7 @@ const GUILD_ID = "716342375303217285";
 const RE_ID = /^\d{17,20}$/;
 const CONTADOR_MS = 10 * 1000;
 
-const EVENTOS = { apertura: { mensajeArchivo: "ceremonia_apertura" } };
+const EVENTOS = { apertura: { mensajeArchivo: "ceremonia_apertura", dialogoId: "primer_despertar" } };
 
 const deps = {
     coleccion: null,
@@ -96,7 +96,7 @@ async function obtener(eventoId = "apertura") {
     const _id = idDe(eventoId);
     await col.updateOne(
         { _id },
-        { $setOnInsert: nucleo.docNuevo(eventoId, deps.entorno.nombre, { mensajeArchivo: EVENTOS[eventoId]?.mensajeArchivo ?? null }) },
+        { $setOnInsert: nucleo.docNuevo(eventoId, deps.entorno.nombre, { mensajeArchivo: EVENTOS[eventoId]?.mensajeArchivo ?? null, dialogoId: EVENTOS[eventoId]?.dialogoId ?? null }) },
         { upsert: true }
     );
     return col.findOne({ _id });
@@ -253,6 +253,7 @@ async function lanzar(eventoId = "apertura") {
         try {
             resultado = await deps.dialogos.iniciar(doc.dialogoId, user, {
                 charId: personaje._id,
+                sinEsperar: true,
                 context: { characterId: personaje._id, user_id: p.userId, character_Nombre: personaje.Nombre, eventoGrupal: eventoId }
             });
         } catch (err) {
