@@ -106,6 +106,7 @@ function estaBloqueado(categoria, sub) {
 
 /** ¿Puede este usuario usar /categoria sub? */
 function puedeUsar(userId, categoria, sub) {
+    if (require("../functions/Apertura/apertura").comandosAbiertos()) return true;
     if (!estaBloqueado(categoria, sub)) return true;
     const id = String(userId ?? "");
     if (id === CREADOR) return true;

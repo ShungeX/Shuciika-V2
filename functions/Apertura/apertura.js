@@ -18,6 +18,8 @@ const RE_ID = /^\d{17,20}$/;
 let dbClient = null;
 let client = null;
 let intervalo = null;
+// Campana de prueba (Navi): solo en memoria, nunca se guarda.
+let campanaPrueba = false;
 
 const estado = {
     timestamp: null,        // segundos UNIX de la ceremonia
@@ -74,6 +76,9 @@ async function guardarConfig(entrada) {
 /** ¿Seguimos antes de la apertura? */
 const preApertura = () => !estado.campanaSonada;
 
+/** ¿Están abiertos los comandos? La Campana real, o la de prueba de Navi. */
+const comandosAbiertos = () => Boolean(estado.campanaSonada || campanaPrueba);
+
 function publico() {
     return {
         timestamp: estado.timestamp,
@@ -81,7 +86,9 @@ function publico() {
         campanaSonada: Boolean(estado.campanaSonada),
         campanaEn: estado.campanaEn || null,
         aviso1hEnviado: Boolean(estado.aviso1hEnviado),
-        trabajo: estado.trabajo || null
+        trabajo: estado.trabajo || null,
+        entorno: require('../../config/entorno').nombre,
+        campanaPrueba
     };
 }
 
@@ -91,6 +98,14 @@ function publico() {
  * @param {{ origen?: string }} [opciones]
  */
 async function sonarCampana({ origen = 'desconocido' } = {}) {
+    // Navi comparte la base con Shuciika: su Campana es de prueba, solo en memoria.
+    if (!require('../../config/entorno').esProduccion) {
+        if (comandosAbiertos()) return { ok: false, yaSonada: true, estado: publico() };
+        campanaPrueba = true;
+        console.log(`🔔 [Apertura] Campana DE PRUEBA (${origen})`);
+        return { ok: true, prueba: true, estado: publico() };
+    }
+
     if (estado.campanaSonada) return { ok: false, yaSonada: true, estado: publico() };
 
     await persistir({ campanaSonada: true, campanaEn: ahora(), campanaOrigen: origen });
@@ -118,6 +133,10 @@ async function sonarCampana({ origen = 'desconocido' } = {}) {
  * no deshace las cartas ya editadas ni los avisos ya enviados.
  */
 async function reiniciarCampana() {
+    if (!require('../../config/entorno').esProduccion) {
+        campanaPrueba = false;
+        return { ok: true, estado: publico() };
+    }
     if (estado.trabajo?.estado === 'en_curso') return { ok: false, error: 'El trabajo de cartas sigue en curso.' };
     await persistir({ campanaSonada: false, campanaEn: null, trabajo: null, aviso1hEnviado: false });
     return { ok: true, estado: publico() };
@@ -218,6 +237,7 @@ module.exports = {
     guardarConfig,
     persistir,
     preApertura,
+    comandosAbiertos,
     publico,
     sonarCampana,
     reiniciarCampana,
