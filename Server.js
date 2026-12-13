@@ -62,6 +62,8 @@ const APERTURA_DASHBOARD = '2026-12-13T01:00:00.000Z'; // 12/12/2026 19:00, hora
 async function puertaT0Dashboard(discordID) {
     const accesoComandos = require('./config/accesoComandos');
     if (!accesoComandos.esT0('rol', 'crear_ficha')) return null;
+    // Cuando suena la Campana el instituto abre: el dashboard también.
+    if (require('./functions/Apertura/apertura').comandosAbiertos()) return null;
 
     const id = String(discordID ?? '');
     if (id === accesoComandos.CREADOR) return null;
