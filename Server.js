@@ -6870,7 +6870,7 @@ app.post('/api/admin/system-config/apertura/campana', async (req, res) => {
     if (!client?.user) return res.status(503).json({ error: 'El bot no está conectado.' });
     const r = await require('./functions/Apertura/apertura').sonarCampana({ origen: `dashboard:${req.session.user.id}` });
     if (r.yaSonada) return res.status(400).json({ error: 'La Campana ya sonó.' });
-    res.json({ success: true, message: 'La Campana ha sonado: las cartas se están actualizando.', apertura: r.estado });
+    res.json({ success: true, message: r.prueba ? 'Campana de prueba: comandos abiertos solo en Navi.' : 'La Campana ha sonado: las cartas se están actualizando.', apertura: r.estado });
 });
 
 // POST: deja la Campana sin sonar (solo pruebas; no deshace cartas ni avisos)
@@ -6879,6 +6879,76 @@ app.post('/api/admin/system-config/apertura/reiniciar', async (req, res) => {
     const r = await require('./functions/Apertura/apertura').reiniciarCampana();
     if (!r.ok) return res.status(400).json({ error: r.error });
     res.json({ success: true, message: 'Campana reiniciada.', apertura: r.estado });
+});
+
+// ── Ceremonia de apertura (functions/eventosManager): evento grupal «Cerrar tus ojos» ──
+app.get('/api/admin/system-config/apertura/ceremonia', async (req, res) => {
+    if (!guardiaPanel(req, res)) return;
+    try {
+        const eventos = require('./functions/eventosManager');
+        res.json({ success: true, ceremonia: await eventos.publicoDe("apertura") });
+    } catch (err) {
+        console.error('[Ceremonia] GET:', err);
+        res.status(500).json({ error: 'No se pudo leer la ceremonia.' });
+    }
+});
+
+// POST: elige el diálogo que se lanzará por MD
+app.post('/api/admin/system-config/apertura/ceremonia/config', async (req, res) => {
+    if (!guardiaPanel(req, res)) return;
+    try {
+        const eventos = require('./functions/eventosManager');
+        const r = await eventos.configurar("apertura", { dialogoId: req.body?.dialogoId });
+        if (!r.ok) return res.status(400).json({ error: r.error });
+        res.json({ success: true, message: 'Diálogo de la ceremonia guardado.', ceremonia: await eventos.publicoDe("apertura") });
+    } catch (err) {
+        console.error('[Ceremonia] config:', err);
+        res.status(500).json({ error: 'No se pudo guardar la ceremonia.' });
+    }
+});
+
+// POST: publica el mensaje colaborativo en un canal
+app.post('/api/admin/system-config/apertura/ceremonia/publicar', async (req, res) => {
+    if (!guardiaPanel(req, res)) return;
+    if (!client?.user) return res.status(503).json({ error: 'El bot no está conectado.' });
+    try {
+        const eventos = require('./functions/eventosManager');
+        const r = await eventos.publicarMensaje("apertura", req.body?.canalId);
+        if (!r.ok) return res.status(400).json({ error: r.error });
+        res.json({ success: true, message: 'Mensaje de la ceremonia publicado.', ceremonia: await eventos.publicoDe("apertura") });
+    } catch (err) {
+        console.error('[Ceremonia] publicar:', err);
+        res.status(500).json({ error: 'No se pudo publicar el mensaje.' });
+    }
+});
+
+// POST: lanza el diálogo por MD a todos los apuntados
+app.post('/api/admin/system-config/apertura/ceremonia/lanzar', async (req, res) => {
+    if (!guardiaPanel(req, res)) return;
+    if (!client?.user) return res.status(503).json({ error: 'El bot no está conectado.' });
+    try {
+        const eventos = require('./functions/eventosManager');
+        const r = await eventos.lanzar("apertura");
+        if (!r.ok) return res.status(400).json({ error: r.error });
+        res.json({ success: true, message: 'Ceremonia lanzada.', ceremonia: await eventos.publicoDe("apertura") });
+    } catch (err) {
+        console.error('[Ceremonia] lanzar:', err);
+        res.status(500).json({ error: 'No se pudo lanzar la ceremonia.' });
+    }
+});
+
+// POST: vuelve a abrir la ceremonia (solo pruebas; el servicio decide si se puede)
+app.post('/api/admin/system-config/apertura/ceremonia/reiniciar', async (req, res) => {
+    if (!guardiaPanel(req, res)) return;
+    try {
+        const eventos = require('./functions/eventosManager');
+        const r = await eventos.reiniciar("apertura");
+        if (!r.ok) return res.status(400).json({ error: r.error });
+        res.json({ success: true, message: 'Ceremonia reiniciada.', ceremonia: await eventos.publicoDe("apertura") });
+    } catch (err) {
+        console.error('[Ceremonia] reiniciar:', err);
+        res.status(500).json({ error: 'No se pudo reiniciar la ceremonia.' });
+    }
 });
 
 app.get('/api/admin/system-config/comandos', async (req, res) => {
