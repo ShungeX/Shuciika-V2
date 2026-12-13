@@ -877,6 +877,7 @@ class DialogueSystem {
                 this.executeActions(hookFinal, interaction, userData.context, user, { charDoc, vinculos });
             }
             await this.recordDialogueCompletion(user.id, userData.dialogueId, userData.currentStep, true, userData.charId || userData.soulId);
+            require('./eventosManager').alTerminarDialogo(userData.context, user.id);
             return true;
         }
 

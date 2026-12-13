@@ -282,6 +282,14 @@ async function marcarTerminado(eventoId = "apertura", userId) {
     if (res.modifiedCount > 0) await log(eventoId, "terminado", "terminó el diálogo", { userId });
 }
 
+/** El diálogo avisa aquí al terminar. No se espera y nunca lanza. */
+function alTerminarDialogo(context, userId) {
+    const eventoId = context?.eventoGrupal;
+    if (!eventoId) return;
+    marcarTerminado(eventoId, userId)
+        .catch(err => console.error(`[EventoGrupal] No se pudo marcar como terminado a ${userId}:`, err));
+}
+
 async function reiniciar(eventoId = "apertura") {
     const doc = await obtener(eventoId);
     const motivo = nucleo.motivoNoReiniciar(doc, deps.entorno.esProduccion);
@@ -317,6 +325,7 @@ module.exports = {
     programarContador,
     lanzar,
     marcarTerminado,
+    alTerminarDialogo,
     reiniciar,
     publicoDe
 };

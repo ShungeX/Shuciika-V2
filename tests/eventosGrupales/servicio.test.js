@@ -315,3 +315,61 @@ test('log: con 505 entradas deja 500', async () => {
     assert.equal(doc().log.length, 500);
     assert.equal(doc().log.at(-1).texto, 'n504');
 });
+
+/* ── alTerminarDialogo ── */
+
+const esperarMicrotareas = () => new Promise(r => setImmediate(r));
+
+test('alTerminarDialogo: pasa a terminado a quien estaba enviado', async () => {
+    const { doc } = montar();
+    await apuntar('1');
+    await servicio.lanzar('apertura');
+    servicio.alTerminarDialogo({ eventoGrupal: 'apertura' }, '1');
+    await esperarMicrotareas();
+    assert.equal(doc().participantes[0].estado, 'terminado');
+});
+
+test('alTerminarDialogo: sin eventoGrupal no toca la colección', async () => {
+    const { col } = montar();
+    let llamadas = 0;
+    const original = col.updateOne;
+    col.updateOne = async (...args) => { llamadas++; return original(...args); };
+    servicio.alTerminarDialogo({}, '1');
+    servicio.alTerminarDialogo(undefined, '1');
+    await esperarMicrotareas();
+    assert.equal(llamadas, 0);
+});
+
+test('alTerminarDialogo: quien está en fallo no cambia', async () => {
+    const { doc } = montar({ personajes: { 1: null } });
+    await apuntar('1');
+    await servicio.lanzar('apertura');
+    assert.equal(doc().participantes[0].estado, 'fallo');
+    const logAntes = doc().log.length;
+    servicio.alTerminarDialogo({ eventoGrupal: 'apertura' }, '1');
+    await esperarMicrotareas();
+    assert.equal(doc().participantes[0].estado, 'fallo');
+    assert.equal(doc().log.length, logAntes);
+});
+
+test('alTerminarDialogo: si marcarTerminado rechaza, no lanza ni deja rechazos sin capturar', async () => {
+    const { col } = montar();
+    const errores = [];
+    const original = console.error;
+    console.error = (...args) => errores.push(args);
+    col.updateOne = async () => { throw new Error('base caída'); };
+    const sinCapturar = [];
+    const alRechazar = (err) => sinCapturar.push(err);
+    process.on('unhandledRejection', alRechazar);
+    try {
+        assert.doesNotThrow(() => servicio.alTerminarDialogo({ eventoGrupal: 'apertura' }, '1'));
+        await esperarMicrotareas();
+        await esperarMicrotareas();
+    } finally {
+        console.error = original;
+        process.off('unhandledRejection', alRechazar);
+    }
+    assert.equal(sinCapturar.length, 0);
+    assert.equal(errores.length, 1);
+    assert.match(String(errores[0][0]), /EventoGrupal/);
+});
