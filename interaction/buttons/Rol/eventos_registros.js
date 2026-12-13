@@ -7,7 +7,6 @@ const character = db2.collection("Personajes")
 const souls = db2.collection("Soul")
 const eventosDB = db.collection("Eventos")
 const version = require("../../../config")
-const eventosManager = require("../../../functions/eventosManager")
 const dialogueSystem = require('../../../functions/dialogoManager');
 const { v4: uuidv4 } = require('uuid')
 const { splitCustomId } = require("../../../utils/constructores/customId")
@@ -30,33 +29,7 @@ module.exports = {
         const [, , idEvent, StaffActions] = splitCustomId(interaction.customId)
 
         if (StaffActions === "staff_accept") {
-            const channel = client.channels.cache.get("1319810691099656224")
-            await interaction.deferReply({ flags: ["Ephemeral"] })
-
-
-            const evento = await eventosManager.events.get(idEvent)
-
-            if (!evento) return interaction.editReply({ content: "Este evento ya no es valido. Seguramente caducó" })
-            console.log(evento.config.messageStaffId)
-
-
-            const messageStaff = await interaction.channel.messages.fetch(evento.config.messageStaffId)
-
-            const iniciar = await eventosManager.startEvent(idEvent, null, client)
-
-            messageStaff.edit({ content: "Evento iniciado", components: [] })
-
-            try {
-                const message = await channel.messages.cache.get(evento.config.messageOriginId)
-
-                message.edit({ components: [] })
-            } catch (error) {
-                console.log("no pude actualizar el mensaje")
-            }
-
-
-
-            return await interaction.editReply({ content: "Evento iniciado\n" + `${iniciar.stats.totalParticipants} / ${iniciar.stats.failed} / ${iniciar.success} / ${iniciar.message}` })
+            return interaction.reply({ content: "Este evento ya no está disponible 〒▽〒", flags: ["Ephemeral"] })
         }
 
         if (idEvent === "despertar_TOB01") {
@@ -94,15 +67,7 @@ module.exports = {
                 return;
             }
 
-            const register = await eventosManager.registerParticipant(idEvent, personaje.ID, client, interaction.user.id)
-
-            if (!register.success) {
-                console.log(register?.error)
-                return interaction.reply({ content: `No te has podido registrar...\n${register.reason}`, flags: ["Ephemeral"] })
-            } else {
-                interaction.reply({ content: `*Has tocado el cristal*. Sientes una gran energia provenir de el...\n-# **${personaje.Nombre} se ha registrado correctamente al evento.** Espera a que un administrador lo inicie ( •̀ ω •́ )y`, flags: ["Ephemeral"] })
-            }
-
+            return interaction.reply({ content: "Este evento ya no está disponible 〒▽〒", flags: ["Ephemeral"] })
         }
 
 

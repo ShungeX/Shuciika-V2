@@ -148,6 +148,7 @@ async function arrancar() {
   client.emit("cargaCompleta")
   // Apertura: aviso de 1 hora, diálogos de servidor programados y reanudar cartas
   require('./functions/Apertura/apertura').iniciar(client, clientdb);
+  require('./functions/eventosManager').iniciar(client, clientdb);
   precargarMiembros();
 }
 

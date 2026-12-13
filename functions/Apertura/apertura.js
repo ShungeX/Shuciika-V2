@@ -103,6 +103,7 @@ async function sonarCampana({ origen = 'desconocido' } = {}) {
         if (comandosAbiertos()) return { ok: false, yaSonada: true, estado: publico() };
         campanaPrueba = true;
         console.log(`🔔 [Apertura] Campana DE PRUEBA (${origen})`);
+        registrarCampanaEnEvento(true, origen);
         return { ok: true, prueba: true, estado: publico() };
     }
 
@@ -125,7 +126,19 @@ async function sonarCampana({ origen = 'desconocido' } = {}) {
         }
     });
 
+    registrarCampanaEnEvento(false, origen);
     return { ok: true, estado: publico() };
+}
+
+/** Deja la Campana en la bitácora del evento de la ceremonia. Sin esperar y sin romper nada. */
+function registrarCampanaEnEvento(prueba, origen) {
+    const eventos = require('../eventosManager');
+    eventos.publicoDe('apertura')
+        .then(({ conteos }) => eventos.log('apertura', 'campana',
+            `Campana ${prueba ? 'de prueba ' : ''}sonada (${origen}) · terminaron ${conteos.terminaron}/${conteos.recibieron}`))
+        .catch(err => {
+            if (err?.code !== 'EVENTOS_SIN_INICIAR') console.error('[Apertura] No se pudo registrar la Campana en el evento:', err);
+        });
 }
 
 /**

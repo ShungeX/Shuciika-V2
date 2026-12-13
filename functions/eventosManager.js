@@ -1,269 +1,322 @@
-const { EventEmitter } = require('events');
-const clientdb = require("../Server");
-const dialogueSystem  = require('./dialogoManager');
-const db = clientdb.db("Server_db")
-const db2 = clientdb.db("Rol_db")
-const characters = db2.collection("Personajes")
-const eventosDB = db.collection("Eventos")
+// functions/eventosManager.js
+// Servicio de los eventos grupales (el primero: la ceremonia de apertura).
+// Las reglas sin estado viven en EventosGrupales/nucleo.js; aquí está lo que toca
+// Mongo y Discord. Todo llega inyectado (ver _usarDependencias) para poder probarlo.
+// Documento: Server_db.eventos_grupales, _id "<eventoId>:<entorno>".
 
+const nucleo = require('./EventosGrupales/nucleo');
+const { enTandas } = require('./Apertura/tandas');
 
-class eventosManager {
-      /**
-     * 
-     * @param {Client} client 
-     * @param {ChatInputCommandInteraction} interaction 
-     */
-    constructor() {
-        this.events  = new Map()
-    }
+const GUILD_ID = "716342375303217285";
+const RE_ID = /^\d{17,20}$/;
+const CONTADOR_MS = 10 * 1000;
 
+const EVENTOS = { apertura: { mensajeArchivo: "ceremonia_apertura" } };
 
-    async registerEvent(eventId, eventConfig) {
-        const event = await eventosDB.findOne({_id: eventId})
+const deps = {
+    coleccion: null,
+    entorno: null,
+    ahora: () => Math.floor(Date.now() / 1000),
+    personajeActivo: null,
+    dialogos: null,
+    usuarios: null,
+    mensajes: null
+};
 
-        if(!event) {
-            console.error(`El evento con la ID ${eventId} no existe`)
-            return {success: false}
-        }
-        this.events.set(eventId, {
-          ...event,
-          enabled: event.enabled !== false,
-          message: eventConfig?.message, 
-          participants: new Set(),
-          config: eventConfig || {}
-        });
-        return this.events.get(eventId);
-      }
+const contadoresPendientes = new Map();
 
-      /**
-     * 
-     * @param {Client} client 
-     * @param {ChatInputCommandInteraction} interaction 
-     */
-    async isEventAvailable(eventId, mdID, client) {
-        const event = this.events.get(eventId);
-        
-        if (!event) return { available: false, reason: 'EVENTO_NO_ENCONTRADO' };
-        if (!event.enabled) return { available: false, reason: 'EVENTO_DESHABILITADO' };
-        
-        // Verificar restricciones de tiempo si existen
-        if (event.startTime && new Date() < new Date(event.startTime)) {
-          return { available: false, reason: 'EVENTO_NO_INICIADO' };
-        }
-        
-        if (event.endTime && new Date() > new Date(event.endTime)) {
-          return { available: false, reason: 'EVENTO_FINALIZADO' };
-        }
+/** Arma las dependencias reales. Se llama una vez desde bot.js. */
+function iniciar(client, clientdb) {
+    const dialogoManager = require('./dialogoManager');
+    const { obtenerComponentesDeEvento, enviarEventoMensaje, limpiarParaEnvio } = require('./eventosMensaje');
+    const { MessageFlags } = require('discord.js');
 
-        if (event?.started) {
-          return { available: false, reason: "El evento ya ha iniciado..."}
-        }
-
-        try {
-          const user = await client.users.fetch(mdID);
-          const md = await user.createDM()
-
-          await md.send({content: "-# Verificación de mensajes al MD... (Se borra automaticamente en unos segundos)"}).then(m => {
-            setTimeout(() => m.delete(), 3000)
-          })
-        } catch (error) {
-          console.error(error)
-          return { available: false, reason: "\n -# No se pueden enviar mensajes a tu MD. Esto es necesario para el evento..." + "```"
-            + `Error especifico: ${error}` + "```"
-          }
-        }
-        
-        return { available: true };
-      }
-
-
-        // Registrar participación de un usuario en un evento
-    async registerParticipant(eventId, userId, client, userID2) {
-    const availability = await this.isEventAvailable(eventId, userID2, client,);
-    
-    if (!availability.available) {
-      return {
-        success: false,
-        reason: availability.reason
-      };
-    }
-    
-    const event = this.events.get(eventId);
-    
-    // Verificar si el usuario ya está registrado
-    if (event.participants.has(userId)) {
-      return {
-        success: false,
-        reason: 'ACTUALMENTE_REGISTRADO'
-      };
-    }
-    
-    // Agregar usuario al set de participantes en memoria
-    event.participants.add(userId);
-    
-    // Registrar en la base de datos
-    try {
-      await eventosDB.updateOne(
-        { eventId },
-        { 
-          $addToSet: { participants: userId },
-          $setOnInsert: { 
-            eventId,
-            createdAt: new Date()
-          }
-        },
-        { upsert: true }
-      )
-      
-      return {
-        success: true,
-        event
-      };
-    } catch (error) {
-      console.error(`Error al registrar al personaje ${userId} en el evento ${eventId}:`, error);
-      return {
-        success: false,
-        reason: 'ERROR_REGISTRAR_PERSONAJE',
-        error
-      };
-    }
-      }
-
-
-      async startEvent(eventId, dialogSystemConfig = {}, client) {
-        const event = this.events.get(eventId);
-        
-        try {
-          // Marcar el evento como iniciado
-          await eventosDB.updateOne(
-            { eventId },
-            { 
-              $set: { 
-                started: true,
-                startedAt: new Date()
-              }
-            }
-          );
-          
-          // Actualizar en memoria
-          event.started = true;
-          event.startedAt = new Date();
-
-          await clearInterval(event.config.messageInt)
-          
-          // Procesar cada participante e iniciar el sistema de diálogos para cada uno
-          const participantResults = await Promise.all(
-            Array.from(event.participants).map(characterId => 
-              this.initiateDialogForParticipant(eventId, characterId, event?.config, client)
+    Object.assign(deps, {
+        coleccion: clientdb.db("Server_db").collection("eventos_grupales"),
+        entorno: require('../config/entorno'),
+        personajeActivo: (userId) => dialogoManager.obtenerPersonajeActivo(userId),
+        dialogos: {
+            buscar: async (dialogoId) => {
+                const enCache = dialogoManager.obtenerDialogoPorId("events", dialogoId);
+                if (enCache) return enCache;
+                return clientdb.db("Rol_db").collection("Dialogos").findOne({
+                    $or: [{ _id: dialogoId }, { id: dialogoId }, { _id: String(dialogoId) }]
+                });
+            },
+            activo: (userId) => dialogoManager.activeDialogues.has(userId),
+            iniciar: (dialogoId, user, opciones) => dialogoManager.startDialogue("events", dialogoId, null, user, opciones),
+            limpiarMarca: (charIds, dialogoId) => clientdb.db("Rol_db").collection("Personajes").updateMany(
+                { _id: { $in: charIds } },
+                { $pull: { "estado.eventosDialogos": { ID: dialogoId } } }
             )
-          );
-          
-          // Contar éxitos y fallos
-          const successful = participantResults.filter(r => r.success).length;
-          const failed = participantResults.filter(r => !r.success).length;
-          
-          return {
-            success: true,
-            message: `Evento "${event.Nombre}" iniciado con éxito.`,
-            stats: {
-              totalParticipants: event.participants.size,
-              successful,
-              failed
+        },
+        usuarios: { obtener: (userId) => client.users.fetch(userId) },
+        mensajes: {
+            componentes: (archivo) => obtenerComponentesDeEvento(archivo),
+            enviar: (canalId, components) => enviarEventoMensaje(client, GUILD_ID, { canalId, components }),
+            editar: async (mensaje, components) => {
+                const canal = await client.channels.fetch(mensaje.canalId);
+                const original = await canal.messages.fetch(mensaje.mensajeId);
+                await original.edit({ components: limpiarParaEnvio(components), flags: MessageFlags.IsComponentsV2 });
+            },
+            probarMD: async (userId) => {
+                try {
+                    const user = await client.users.fetch(userId);
+                    const md = await user.createDM();
+                    const m = await md.send({ content: "-# Verificación de mensajes al MD... (Se borra automaticamente en unos segundos)" });
+                    setTimeout(() => m.delete().catch(() => {}), 3000);
+                    return true;
+                } catch (err) {
+                    console.error("[EventoGrupal] No se pudo mandar el MD de prueba:", err.message);
+                    return false;
+                }
             }
-          };
-        } catch (error) {
-          console.error(`Error starting event ${eventId}:`, error);
-          return {
-            success: false,
-            reason: 'ERROR_STARTING_EVENT',
-            error
-          };
         }
-      }
-
-      async initiateDialogForParticipant(eventId, characterId, dialogSystemConfig, client) {
-        try {
-          
-          const character = await characters.findOne({ ID: characterId });
-          
-          if (!character) {
-            console.log("Personaje no encontrado", characterId)
-            return { success: false, reason: 'PERSONAJE_NO_ENCONTRADO' };
-          }
-          
-          // Obtener el usuario de Discord
-          const user = await client.users.fetch(character._id);
-          
-          if (!user) {
-            console.log("Usuario no encontrado")
-            return { success: false, reason: 'USUARIO_NO_ENCONTRADO' };
-          }
-          const { v4: uuidv4} = require('uuid')
-          const options = {
-            context: {
-              character_Nombre: character.Nombre,
-              user: user,
-              user_id: user.id,
-              code: uuidv4().replace(/-/g, "")
-            }
-          }
-
-
-          dialogueSystem.startDialogue(dialogSystemConfig.type, dialogSystemConfig.Id, null, user, options)
-
-          return { success: true, characterId, userId: character.userId };
-        }catch(e) {
-            console.error(`Error al iniciar el dialogo para el personaje ${characterId} en el evento ${eventId}:`, e);
-            return { success: false, characterId, reason: 'ERROR_INITIATING_DIALOG', e };
-        }
-      }
-
-      async disableRegistration(eventId) {
-        await eventosDB('events').updateOne(
-          { eventId },
-          { $set: { registrationEnabled: false } }
-        );
-        
-        await this.getEvent(eventId);
-        return { success: true };
-      }
-
-
-      async getEventParticipantCount(eventId) {
-        try {
-          const event = this.events.get(eventId);
-          
-          if (!event) {
-            return {
-              success: false,
-              reason: 'EVENT_NOT_FOUND'
-            };
-          }
-          
-          
-          return {
-            success: true,
-            count: event.participants.size,
-            eventName: event.Nombre,
-            eventId: event.eventId,
-            maxParticipants: event.maxParticipants || 0,
-            isFull: event.maxParticipants > 0 && 
-                    event.participants.size >= event.maxParticipants
-          };
-        } catch (error) {
-          console.error(`Error getting participant count for event ${eventId}:`, error);
-          return {
-            success: false,
-            reason: 'DATABASE_ERROR',
-            error
-          };
-        }
-      }
-
-  
-    
+    });
 }
 
-const eventsManager = new eventosManager
+/** Solo para pruebas: reemplaza cualquier subconjunto de dependencias. */
+function _usarDependencias(nuevas = {}) {
+    Object.assign(deps, nuevas);
+}
 
-module.exports = eventsManager
+function coleccion() {
+    if (!deps.coleccion) {
+        const err = new Error("eventosManager no está iniciado.");
+        err.code = "EVENTOS_SIN_INICIAR";
+        throw err;
+    }
+    return deps.coleccion;
+}
+
+const idDe = (eventoId) => nucleo.idDoc(eventoId, deps.entorno.nombre);
+
+async function obtener(eventoId = "apertura") {
+    const col = coleccion();
+    const _id = idDe(eventoId);
+    await col.updateOne(
+        { _id },
+        { $setOnInsert: nucleo.docNuevo(eventoId, deps.entorno.nombre, { mensajeArchivo: EVENTOS[eventoId]?.mensajeArchivo ?? null }) },
+        { upsert: true }
+    );
+    return col.findOne({ _id });
+}
+
+async function log(eventoId = "apertura", tipo, texto, { userId = null, nombre = null } = {}) {
+    const entrada = nucleo.entradaLog({ t: deps.ahora(), tipo, texto, userId, nombre });
+    await coleccion().updateOne(
+        { _id: idDe(eventoId) },
+        { $push: { log: { $each: [entrada], $slice: -nucleo.TOPE_LOG } } }
+    );
+    console.log(nucleo.lineaConsola(eventoId, entrada));
+}
+
+async function configurar(eventoId = "apertura", { dialogoId } = {}) {
+    const id = String(dialogoId ?? "").trim();
+    const dialogo = id ? await deps.dialogos.buscar(id) : null;
+    const error = nucleo.validarDialogo(dialogo);
+    if (error) return { ok: false, error };
+
+    await obtener(eventoId);
+    await coleccion().updateOne({ _id: idDe(eventoId) }, { $set: { dialogoId: id } });
+    await log(eventoId, "configurado", id);
+    return { ok: true };
+}
+
+const componentesDe = (eventoId, doc) => deps.mensajes.componentes(doc.mensajeArchivo || EVENTOS[eventoId].mensajeArchivo);
+
+async function publicarMensaje(eventoId = "apertura", canalId) {
+    const canal = String(canalId ?? "").trim();
+    if (!RE_ID.test(canal)) return { ok: false, error: "El ID del canal debe ser un número de Discord (17 a 20 cifras)." };
+
+    try {
+        const doc = await obtener(eventoId);
+        const components = nucleo.rellenarMensaje(componentesDe(eventoId, doc), {
+            apuntados: doc.participantes.length,
+            lanzado: doc.estado === "lanzado"
+        });
+        const { channelId, messageId } = await deps.mensajes.enviar(canal, components);
+        const mensaje = { canalId: channelId, mensajeId: messageId };
+        await coleccion().updateOne({ _id: doc._id }, { $set: { mensaje } });
+        await log(eventoId, "publicado", canal);
+        return { ok: true, mensaje };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    }
+}
+
+async function apuntarUsuario(eventoId = "apertura", { userId, usuario, character } = {}) {
+    const nombre = character?.Nombre ?? usuario ?? null;
+    const rechazar = async (codigo, motivo) => {
+        await log(eventoId, "rechazado", motivo, { userId, nombre });
+        return { codigo };
+    };
+
+    const doc = await obtener(eventoId);
+    if (doc.estado !== "abierto") return rechazar("cerrado", "la ceremonia ya comenzó");
+    if (!character) return rechazar("sin_personaje", "sin personaje activo");
+    if (doc.participantes.some(p => p.userId === userId)) return rechazar("ya_dentro", "ya estaba apuntado");
+    if (!(await deps.mensajes.probarMD(userId))) return rechazar("md_cerrado", "MD cerrado");
+
+    const ahora = deps.ahora();
+    const participante = nucleo.participanteNuevo({ userId, usuario, charId: character._id, nombre: character.Nombre, ahora });
+    const entrada = nucleo.entradaLog({ t: ahora, tipo: "apuntado", texto: "se apuntó a la ceremonia", userId, nombre: character.Nombre });
+
+    // Atómico: solo entra si sigue abierto y la persona no está ya.
+    const res = await coleccion().updateOne(nucleo.filtroApuntar(doc._id, userId), {
+        $push: {
+            participantes: participante,
+            log: { $each: [entrada], $slice: -nucleo.TOPE_LOG }
+        }
+    });
+
+    if (res.modifiedCount === 0) {
+        const actual = await coleccion().findOne({ _id: doc._id });
+        if (actual?.estado !== "abierto") return rechazar("cerrado", "la ceremonia ya comenzó");
+        return rechazar("ya_dentro", "ya estaba apuntado");
+    }
+
+    console.log(nucleo.lineaConsola(eventoId, entrada));
+    programarContador(eventoId);
+    return { codigo: "apuntado" };
+}
+
+async function actualizarContador(eventoId = "apertura") {
+    const doc = await obtener(eventoId);
+    if (!doc.mensaje) return;
+    const components = nucleo.rellenarMensaje(componentesDe(eventoId, doc), {
+        apuntados: doc.participantes.length,
+        lanzado: doc.estado === "lanzado"
+    });
+    await deps.mensajes.editar(doc.mensaje, components);
+}
+
+/** Junta las ediciones del contador: como mucho una cada 10 s por evento. */
+function programarContador(eventoId = "apertura") {
+    if (contadoresPendientes.has(eventoId)) return;
+    const temporizador = setTimeout(() => {
+        contadoresPendientes.delete(eventoId);
+        actualizarContador(eventoId).catch(err => console.error(`[EventoGrupal:${eventoId}] No se pudo actualizar el contador:`, err.message));
+    }, CONTADOR_MS);
+    temporizador.unref?.();
+    contadoresPendientes.set(eventoId, temporizador);
+}
+
+async function lanzar(eventoId = "apertura") {
+    const doc = await obtener(eventoId);
+    if (!doc.dialogoId) return { ok: false, error: "Falta elegir el diálogo." };
+
+    const errorDialogo = nucleo.validarDialogo(await deps.dialogos.buscar(doc.dialogoId));
+    if (errorDialogo) return { ok: false, error: errorDialogo };
+    if (doc.participantes.length === 0) return { ok: false, error: "No hay nadie apuntado." };
+
+    // Quien gana este cambio es el único que lanza.
+    const res = await coleccion().updateOne(
+        { _id: doc._id, estado: "abierto" },
+        { $set: { estado: "lanzado", lanzadoEn: deps.ahora() } }
+    );
+    if (res.modifiedCount === 0) return { ok: false, error: "Ya se lanzó." };
+
+    const lanzado = await coleccion().findOne({ _id: doc._id });
+    const apuntados = lanzado.participantes.filter(p => p.estado === "apuntado");
+    let enviados = 0;
+    let fallos = 0;
+
+    const guardar = (userId, estado, motivo = null) => coleccion().updateOne(
+        { _id: doc._id, "participantes.userId": userId },
+        { $set: { "participantes.$.estado": estado, "participantes.$.motivo": motivo } }
+    );
+    const fallar = async (userId, motivo) => {
+        fallos++;
+        await guardar(userId, "fallo", motivo);
+    };
+
+    await enTandas(apuntados, async (p) => {
+        const personaje = await deps.personajeActivo(p.userId);
+        if (!personaje) return fallar(p.userId, "sin personaje activo");
+        if (deps.dialogos.activo(p.userId)) return fallar(p.userId, "estaba en otro diálogo");
+
+        let user;
+        try {
+            user = await deps.usuarios.obtener(p.userId);
+        } catch {
+            return fallar(p.userId, "no se pudo abrir su MD");
+        }
+
+        let resultado;
+        try {
+            resultado = await deps.dialogos.iniciar(doc.dialogoId, user, {
+                charId: personaje._id,
+                context: { characterId: personaje._id, user_id: p.userId, character_Nombre: personaje.Nombre, eventoGrupal: eventoId }
+            });
+        } catch (err) {
+            resultado = { success: false, error: err.message };
+        }
+        if (resultado === false || resultado?.success === false) {
+            return fallar(p.userId, `el diálogo no arrancó: ${resultado?.error ?? "desconocido"}`);
+        }
+        enviados++;
+        await guardar(p.userId, "enviado");
+    }, { porSegundo: 10 });
+
+    if (lanzado.mensaje) {
+        try {
+            await deps.mensajes.editar(lanzado.mensaje, nucleo.rellenarMensaje(componentesDe(eventoId, lanzado), {
+                apuntados: lanzado.participantes.length,
+                lanzado: true
+            }));
+        } catch (err) {
+            console.error(`[EventoGrupal:${eventoId}] No se pudo editar el mensaje:`, err.message);
+        }
+    }
+
+    await log(eventoId, "lanzado", `${enviados} enviados, ${fallos} fallos`);
+    return { ok: true, enviados, fallos };
+}
+
+async function marcarTerminado(eventoId = "apertura", userId) {
+    const res = await coleccion().updateOne(
+        { _id: idDe(eventoId), participantes: { $elemMatch: { userId, estado: "enviado" } } },
+        { $set: { "participantes.$.estado": "terminado" } }
+    );
+    if (res.modifiedCount > 0) await log(eventoId, "terminado", "terminó el diálogo", { userId });
+}
+
+async function reiniciar(eventoId = "apertura") {
+    const doc = await obtener(eventoId);
+    const motivo = nucleo.motivoNoReiniciar(doc, deps.entorno.esProduccion);
+    if (motivo) return { ok: false, error: motivo };
+
+    if (doc.dialogoId && doc.participantes.length) {
+        await deps.dialogos.limpiarMarca(doc.participantes.map(p => p.charId), doc.dialogoId);
+    }
+    await coleccion().updateOne({ _id: doc._id }, { $set: { estado: "abierto", participantes: [], lanzadoEn: null } });
+    await log(eventoId, "reinicio", "evento reiniciado");
+
+    if (doc.mensaje) {
+        await actualizarContador(eventoId).catch(err => console.error(`[EventoGrupal:${eventoId}] No se pudo restaurar el mensaje:`, err.message));
+    }
+    if (!deps.entorno.esProduccion) await require('./Apertura/apertura').reiniciarCampana();
+    return { ok: true };
+}
+
+async function publicoDe(eventoId = "apertura") {
+    return nucleo.publico(await obtener(eventoId));
+}
+
+module.exports = {
+    EVENTOS,
+    iniciar,
+    _usarDependencias,
+    obtener,
+    log,
+    configurar,
+    publicarMensaje,
+    apuntarUsuario,
+    actualizarContador,
+    programarContador,
+    lanzar,
+    marcarTerminado,
+    reiniciar,
+    publicoDe
+};
