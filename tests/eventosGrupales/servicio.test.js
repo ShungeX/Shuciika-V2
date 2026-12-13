@@ -395,18 +395,57 @@ test('lanzar: si personajeActivo lanza, esa persona queda en fallo con error int
     assert.equal(por['2'].estado, 'enviado');
 });
 
-test('lanzar: si guardar "enviado" falla se reintenta una vez; si vuelve a fallar queda un error en el log', async () => {
-    const { col, doc } = montar();
+test('lanzar: si guardar "enviado" falla no se inicia el diálogo y queda en fallo con error interno', async () => {
+    const { col, doc, llamadas } = montar();
     await apuntar('1');
     const original = col.updateOne;
-    let intentos = 0;
     col.updateOne = async (filtro, update, op) => {
-        if (update.$set?.['participantes.$.estado'] === 'enviado') { intentos++; throw new Error('se cayó'); }
+        if (update.$set?.['participantes.$.estado'] === 'enviado') throw new Error('se cayó');
         return original(filtro, update, op);
     };
     const r = await servicio.lanzar('apertura');
-    assert.equal(intentos, 2);
-    assert.equal(r.fallos, 0);
-    assert.ok(doc().log.some(l => l.tipo === 'error' && l.userId === '1'));
-    assert.notEqual(doc().participantes[0].estado, 'fallo');
+    assert.equal(llamadas.iniciar.length, 0);
+    assert.equal(r.enviados, 0);
+    assert.equal(r.fallos, 1);
+    assert.equal(doc().participantes[0].estado, 'fallo');
+    assert.match(doc().participantes[0].motivo, /^error interno: se cayó/);
+});
+
+test('lanzar: un diálogo sin botones que termina dentro de iniciar() acaba en terminado', async () => {
+    const { doc } = montar();
+    await apuntar('1');
+    servicio._usarDependencias({
+        dialogos: {
+            buscar: async () => ({ id: 'ceremonia' }),
+            activo: () => false,
+            limpiarMarca: async () => {},
+            iniciar: async (dialogoId, user) => {
+                servicio.alTerminarDialogo({ eventoGrupal: 'apertura' }, user.id);
+                await esperarMicrotareas();
+                await esperarMicrotareas();
+                return true;
+            }
+        }
+    });
+    const r = await servicio.lanzar('apertura');
+    assert.equal(r.enviados, 1);
+    assert.equal(doc().participantes[0].estado, 'terminado');
+    const entrada = doc().log.find(l => l.tipo === 'terminado');
+    assert.equal(entrada.nombre, 'PJ1');
+});
+
+test('lanzar: si iniciar devuelve fallo, "enviado" se sobrescribe a fallo', async () => {
+    const { doc } = montar();
+    await apuntar('1');
+    servicio._usarDependencias({
+        dialogos: {
+            buscar: async () => ({ id: 'ceremonia' }),
+            activo: () => false,
+            limpiarMarca: async () => {},
+            iniciar: async () => ({ success: false, error: 'boom' })
+        }
+    });
+    const r = await servicio.lanzar('apertura');
+    assert.equal(r.fallos, 1);
+    assert.equal(doc().participantes[0].estado, 'fallo');
 });

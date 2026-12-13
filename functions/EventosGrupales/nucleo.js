@@ -30,7 +30,7 @@ const participanteNuevo = ({ userId, usuario, charId, nombre, ahora }) => ({
 const entradaLog = ({ t, tipo, texto, userId = null, nombre = null }) => ({ t, tipo, texto, userId, nombre });
 
 function lineaConsola(eventoId, entrada) {
-    const quien = entrada.userId ? ` · ${entrada.nombre} (${entrada.userId})` : '';
+    const quien = entrada.userId ? ` · ${entrada.nombre ?? '?'} (${entrada.userId})` : '';
     return `[EventoGrupal:${eventoId}] ${entrada.tipo}${quien} · ${entrada.texto}`;
 }
 
@@ -79,6 +79,8 @@ function validarDialogo(dialogo) {
     if (!dialogo) return 'No existe ese diálogo.';
     if (dialogo.modo === 'servidor') return 'Es un diálogo de servidor; hace falta uno MD.';
     if (dialogo.estado === 'borrador') return 'El diálogo está en borrador.';
+    const canal = typeof dialogo.canal === 'object' ? (dialogo.canal?.Objetivo || 'MD') : (dialogo.canal || 'MD');
+    if (canal !== 'MD') return 'El diálogo se publica en un canal; hace falta uno por MD.';
     return null;
 }
 

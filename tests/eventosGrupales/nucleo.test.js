@@ -79,6 +79,12 @@ test('validarDialogo', () => {
     assert.equal(nucleo.validarDialogo({ modo: 'servidor' }), 'Es un diálogo de servidor; hace falta uno MD.');
     assert.equal(nucleo.validarDialogo({ estado: 'borrador' }), 'El diálogo está en borrador.');
     assert.equal(nucleo.validarDialogo({ modo: 'md', estado: 'publicado' }), null);
+    const deCanal = 'El diálogo se publica en un canal; hace falta uno por MD.';
+    assert.equal(nucleo.validarDialogo({ modo: 'md', canal: '123' }), deCanal);
+    assert.equal(nucleo.validarDialogo({ modo: 'md', canal: { Objetivo: '123' } }), deCanal);
+    assert.equal(nucleo.validarDialogo({ modo: 'md', canal: 'MD' }), null);
+    assert.equal(nucleo.validarDialogo({ modo: 'md', canal: { Objetivo: 'MD' } }), null);
+    assert.equal(nucleo.validarDialogo({ modo: 'md', canal: {} }), null);
 });
 
 test('motivoNoReiniciar', () => {
@@ -100,6 +106,8 @@ test('publico recorta el log a 100, el más nuevo primero', () => {
 test('lineaConsola', () => {
     const con = nucleo.entradaLog({ t: 1, tipo: 'apuntado', texto: 'texto', userId: '123', nombre: 'Ana' });
     assert.equal(nucleo.lineaConsola('apertura', con), '[EventoGrupal:apertura] apuntado · Ana (123) · texto');
+    const sinNombre = nucleo.entradaLog({ t: 1, tipo: 'terminado', texto: 'texto', userId: '123' });
+    assert.equal(nucleo.lineaConsola('apertura', sinNombre), '[EventoGrupal:apertura] terminado · ? (123) · texto');
     const sin = nucleo.entradaLog({ t: 1, tipo: 'lanzado', texto: 'texto' });
     assert.equal(nucleo.lineaConsola('apertura', sin), '[EventoGrupal:apertura] lanzado · texto');
 });

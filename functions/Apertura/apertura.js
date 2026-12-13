@@ -7,8 +7,9 @@
 //   1. campanaSonada = true: a partir de aquí todas las cartas nuevas son la final.
 //   2. Corre el trabajo de cartas (cartas.js): edita las cartas pre-apertura.
 //   3. Avisa por MD a quien pidió «Avísame cuando abra».
-// La suena un hook de diálogo (data/dialogos/funciones_evento/sonar_campana.js),
-// pensado para el final del diálogo de la ceremonia, o el botón del dashboard.
+// La Campana se suena solo desde el botón del panel. El hook de diálogo
+// (data/dialogos/funciones_evento/sonar_campana.js) no hace nada dentro de un diálogo
+// de evento grupal (la ceremonia).
 
 const ID_DOC = 'apertura';
 const TICK_MS = 60 * 1000;

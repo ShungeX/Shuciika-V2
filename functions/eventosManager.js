@@ -244,6 +244,11 @@ async function lanzar(eventoId = "apertura") {
             return "no se pudo abrir su MD";
         }
 
+        // "enviado" va ANTES de iniciar: un diálogo sin botones puede terminar dentro de
+        // iniciar() y alTerminarDialogo solo avanza a quien ya está en "enviado".
+        // Si iniciar falla, fallar() lo sobrescribe a "fallo"; si este guardado falla, no se inicia.
+        await guardar(p.userId, "enviado");
+
         let resultado;
         try {
             resultado = await deps.dialogos.iniciar(doc.dialogoId, user, {
@@ -275,18 +280,7 @@ async function lanzar(eventoId = "apertura") {
             }
         }
 
-        // El diálogo ya salió: un fallo al guardar no es un fallo de envío.
         enviados++;
-        try {
-            await guardar(p.userId, "enviado");
-        } catch {
-            try {
-                await guardar(p.userId, "enviado");
-            } catch (err) {
-                await log(eventoId, "error", `diálogo enviado pero no se pudo guardar el estado: ${err.message}`, { userId: p.userId, nombre: p.nombre })
-                    .catch(() => {});
-            }
-        }
     }, { porSegundo: 10 });
 
     if (lanzado.mensaje) {
@@ -305,11 +299,16 @@ async function lanzar(eventoId = "apertura") {
 }
 
 async function marcarTerminado(eventoId = "apertura", userId) {
+    const _id = idDe(eventoId);
     const res = await coleccion().updateOne(
-        { _id: idDe(eventoId), participantes: { $elemMatch: { userId, estado: "enviado" } } },
+        { _id, participantes: { $elemMatch: { userId, estado: "enviado" } } },
         { $set: { "participantes.$.estado": "terminado" } }
     );
-    if (res.modifiedCount > 0) await log(eventoId, "terminado", "terminó el diálogo", { userId });
+    if (res.modifiedCount > 0) {
+        const doc = await coleccion().findOne({ _id });
+        const nombre = doc?.participantes?.find(p => p.userId === userId)?.nombre ?? null;
+        await log(eventoId, "terminado", "terminó el diálogo", { userId, nombre });
+    }
 }
 
 /** El diálogo avisa aquí al terminar. No se espera y nunca lanza. */
