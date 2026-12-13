@@ -373,3 +373,40 @@ test('alTerminarDialogo: si marcarTerminado rechaza, no lanza ni deja rechazos s
     assert.equal(errores.length, 1);
     assert.match(String(errores[0][0]), /EventoGrupal/);
 });
+
+/* ── lanzar: errores inesperados dentro de la tanda ── */
+
+test('lanzar: si personajeActivo lanza, esa persona queda en fallo con error interno', async () => {
+    const { doc } = montar();
+    await apuntar('1');
+    await apuntar('2');
+    servicio._usarDependencias({
+        personajeActivo: async (userId) => {
+            if (userId === '1') throw new Error('base caída');
+            return { _id: `c${userId}`, Nombre: `PJ${userId}` };
+        }
+    });
+    const r = await servicio.lanzar('apertura');
+    assert.equal(r.enviados, 1);
+    assert.equal(r.fallos, 1);
+    const por = Object.fromEntries(doc().participantes.map(p => [p.userId, p]));
+    assert.equal(por['1'].estado, 'fallo');
+    assert.match(por['1'].motivo, /^error interno/);
+    assert.equal(por['2'].estado, 'enviado');
+});
+
+test('lanzar: si guardar "enviado" falla se reintenta una vez; si vuelve a fallar queda un error en el log', async () => {
+    const { col, doc } = montar();
+    await apuntar('1');
+    const original = col.updateOne;
+    let intentos = 0;
+    col.updateOne = async (filtro, update, op) => {
+        if (update.$set?.['participantes.$.estado'] === 'enviado') { intentos++; throw new Error('se cayó'); }
+        return original(filtro, update, op);
+    };
+    const r = await servicio.lanzar('apertura');
+    assert.equal(intentos, 2);
+    assert.equal(r.fallos, 0);
+    assert.ok(doc().log.some(l => l.tipo === 'error' && l.userId === '1'));
+    assert.notEqual(doc().participantes[0].estado, 'fallo');
+});

@@ -231,16 +231,17 @@ async function lanzar(eventoId = "apertura") {
         await guardar(userId, "fallo", motivo);
     };
 
-    await enTandas(apuntados, async (p) => {
+    // Intenta el diálogo; devuelve null si arrancó o el motivo del fallo.
+    const intentar = async (p) => {
         const personaje = await deps.personajeActivo(p.userId);
-        if (!personaje) return fallar(p.userId, "sin personaje activo");
-        if (deps.dialogos.activo(p.userId)) return fallar(p.userId, "estaba en otro diálogo");
+        if (!personaje) return "sin personaje activo";
+        if (deps.dialogos.activo(p.userId)) return "estaba en otro diálogo";
 
         let user;
         try {
             user = await deps.usuarios.obtener(p.userId);
         } catch {
-            return fallar(p.userId, "no se pudo abrir su MD");
+            return "no se pudo abrir su MD";
         }
 
         let resultado;
@@ -253,10 +254,39 @@ async function lanzar(eventoId = "apertura") {
             resultado = { success: false, error: err.message };
         }
         if (resultado === false || resultado?.success === false) {
-            return fallar(p.userId, `el diálogo no arrancó: ${resultado?.error ?? "desconocido"}`);
+            return `el diálogo no arrancó: ${resultado?.error ?? "desconocido"}`;
         }
+        return null;
+    };
+
+    await enTandas(apuntados, async (p) => {
+        let motivo;
+        try {
+            motivo = await intentar(p);
+        } catch (err) {
+            motivo = `error interno: ${err.message}`;
+        }
+        if (motivo) {
+            try {
+                return await fallar(p.userId, motivo);
+            } catch (err) {
+                console.error(`[EventoGrupal:${eventoId}] No se pudo guardar el fallo de ${p.userId}:`, err.message);
+                return;
+            }
+        }
+
+        // El diálogo ya salió: un fallo al guardar no es un fallo de envío.
         enviados++;
-        await guardar(p.userId, "enviado");
+        try {
+            await guardar(p.userId, "enviado");
+        } catch {
+            try {
+                await guardar(p.userId, "enviado");
+            } catch (err) {
+                await log(eventoId, "error", `diálogo enviado pero no se pudo guardar el estado: ${err.message}`, { userId: p.userId, nombre: p.nombre })
+                    .catch(() => {});
+            }
+        }
     }, { porSegundo: 10 });
 
     if (lanzado.mensaje) {
