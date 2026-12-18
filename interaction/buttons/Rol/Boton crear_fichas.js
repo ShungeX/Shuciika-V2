@@ -30,7 +30,7 @@ function construirTextoFicha(characterCache, user) {
         "**✧ Nombre.** " + characterCache.nombre + "\n**✧ Rol.** " + (characterCache?.rol || "Estudiante") + "\n**✧ Edad.** " + characterCache.edad + "\n**✧ Fecha de cumpleaños.** " + fechaCumple
         + "\n**✧ Sexo Biologico.** " + sexoTexto + "\n**✧ Personalidad.** "
         + characterCache.personalidad + "\n**✧ Ciudad de origen.** " + characterCache.ciudadOrg + "\n**✧ Familia.** " + familia + "\n**✧ Aptitud.** "
-        + characterCache.especialidad + "\n**✧ Peso: **" + characterCache?.peso + "\n**✧ Estatura: **" + characterCache?.estatura
+        + (characterCache?.especialidad || "Sin especificar") + "\n**✧ Peso: **" + (characterCache?.peso ? `${characterCache.peso}kg` : "Sin especificar") + "\n**✧ Estatura: **" + (characterCache?.estatura ? `${characterCache.estatura}cm` : "Sin especificar")
         + (characterCache?.aspiracion ? `\n**✧ ${characterCache?.rol === "Profesor" ? "Argumentación" : "Aspiración"}.** ` + characterCache.aspiracion : "")
         + `\n**✧ Historia:** \n` + `${historia || "In rol"}` + "\n**`Ficha y personaje de:`** " + `${user}`
     );

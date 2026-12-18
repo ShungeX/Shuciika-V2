@@ -29,21 +29,21 @@ function conIncapacitado(pjs) {
 
 // ─── Mirar ───────────────────────────────────────────────────────────────────
 
-test("Mirar: un cambio gratis por turno; el segundo consume el turno", () => {
+test("Mirar: se empieza de reojo; un cambio gratis por turno; el segundo consume el turno", () => {
     const pj = jugador()
     const a = criatura({ plantilla: "errante" }), b = criatura({ plantilla: "errante" })
     const { s } = combate([pj], [a, b])
+    assert.deepEqual(pj.disCombate.mirada, { postura: "lado", objetivoId: null }, "postura inicial: de reojo")
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "neutral" }).ok, false, "Neutral ya no existe")
+    Dis.inicioTurnoJugador(s, pj)
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: a.ID }).consumeTurno, false, "De reojo → Fijo gratis")
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).consumeTurno, true, "segundo cambio del turno")
     Dis.inicioTurnoJugador(s, pj)
     assert.equal(Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: a.ID }).consumeTurno, false)
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "neutral" }).consumeTurno, true, "segundo cambio del turno")
-    Dis.inicioTurnoJugador(s, pj)
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).consumeTurno, false, "Neutral → De lado gratis")
-    Dis.inicioTurnoJugador(s, pj)
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: a.ID }).consumeTurno, false, "De lado → Fijo gratis (PROPUESTA)")
     Dis.inicioTurnoJugador(s, pj)
     assert.equal(Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: b.ID }).consumeTurno, true, "Fijo A → Fijo B gasta turno (PROPUESTA)")
     Dis.inicioTurnoJugador(s, pj)
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).consumeTurno, true, "Fijo → De lado gasta turno (PROPUESTA)")
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).consumeTurno, false, "Fijo → De reojo gratis (DECIDIDO)")
 })
 
 test("Mirar: fijar al entrar cuenta como el cambio del turno 1; la postura se mantiene", () => {
@@ -52,9 +52,9 @@ test("Mirar: fijar al entrar cuenta como el cambio del turno 1; la postura se ma
     const { s } = combate([pj], [a])
     Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: a.ID })   // al entrar al combate
     Dis.inicioTurnoJugador(s, pj)                                      // turno 1
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "neutral" }).consumeTurno, true)
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).consumeTurno, true)
     Dis.inicioTurnoJugador(s, pj)
-    assert.equal(pj.disCombate.mirada.postura, "neutral")
+    assert.equal(pj.disCombate.mirada.postura, "lado")
 })
 
 test("Mirar: información completa solo con fijo; pistas sin números sin fijar", () => {
@@ -70,7 +70,7 @@ test("Mirar: información completa solo con fijo; pistas sin números sin fijar"
     assert.equal(info.completa, true); assert.equal(info.d, 60); assert.equal(info.arraigoTexto, "●●○")
     assert.ok(info.acciones.includes("podar"))
     Dis.inicioTurnoJugador(s, pj)
-    Dis.cambiarMirada(s, pj, { postura: "neutral" })
+    Dis.cambiarMirada(s, pj, { postura: "lado" })
     assert.equal(Dis.infoObjetivo(s, pj, a).completa, false, "la información no es permanente")
 })
 
@@ -84,7 +84,7 @@ test("Mirar: auto-desfijar sin gastar el cambio cuando el objetivo entra en Pasi
     rng.poner(0)
     Dis.actuar(s, pj, "acompanar")
     assert.equal(a.dis.estado, "pasivo")
-    assert.equal(pj.disCombate.mirada.postura, "neutral")
+    assert.equal(pj.disCombate.mirada.postura, "lado", "vuelve a mirar de reojo")
 })
 
 test("Mirar: modificadores de evasión (fijo −15, difuso +30, de lado −25)", () => {
@@ -121,7 +121,8 @@ test("Tope ×3.0 de multiplicadores de daño recibido, incluido el Falso Pasivo"
     const pj = jugador(), pj2 = jugador()
     const { s, e, rem, otro } = conIncapacitado([pj, pj2])
     Dis.proteger(s, pj, e.ID)
-    cerca(Dis.multiplicadorDanioRecibido(s, pj, rem).factor, DANIO.PROTEGER)
+    // Se empieza de reojo: con 2+ enemigos ya suma ×0.85
+    cerca(Dis.multiplicadorDanioRecibido(s, pj, rem).factor, DANIO.PROTEGER * MIRAR.LADO_DANIO_RECIBIDO_VARIOS)
     // Proteger ×2 · Mirar fijo con aliados ×1.3 = 2.6
     pj.disCombate.mirada = { postura: "fijo", objetivoId: otro.ID }
     cerca(Dis.multiplicadorDanioRecibido(s, pj, rem).factor, 2.6)
@@ -138,12 +139,13 @@ test("Proteger + Defender: ×1.5 (reemplaza la Guardia) y piso ×1.25; de lado �
     const { s, e, rem } = conIncapacitado([pj, pj2])
     Dis.proteger(s, pj, e.ID)
     defender(pj)
+    // De reojo (inicial) con 2+ enemigos: 1.5 × 0.85, nunca por debajo del piso ×1.25
     let m = Dis.multiplicadorDanioRecibido(s, pj, rem)
-    cerca(m.factor, DANIO.PROTEGER_DEFENDER); assert.equal(m.reemplazaGuardia, true)
-    pj.disCombate.mirada = { postura: "lado", objetivoId: null }
+    cerca(m.factor, Math.max(DANIO.PROTEGER_DEFENDER * 0.85, DANIO.PROTEGER_DEFENDER_PISO)); assert.equal(m.reemplazaGuardia, true)
+    // Con la mirada fija en alguien que tiene aliados: 1.5 × 1.3
+    pj.disCombate.mirada = { postura: "fijo", objetivoId: rem.ID }
     m = Dis.multiplicadorDanioRecibido(s, pj, rem)
-    cerca(m.factor, Math.max(1.5 * 0.85, DANIO.PROTEGER_DEFENDER_PISO))
-    pj2.disCombate.mirada = { postura: "lado", objetivoId: null }
+    cerca(m.factor, DANIO.PROTEGER_DEFENDER * MIRAR.FIJO_DANIO_RECIBIDO_CON_ALIADOS)
     cerca(Dis.multiplicadorDanioRecibido(s, pj2, rem).factor, MIRAR.LADO_DANIO_RECIBIDO_VARIOS)
 })
 
@@ -191,7 +193,7 @@ test("Proteger: 1 protector por incapacitado; un jugador protege a uno; dejar de
 
 test("Proteger: restricciones de acciones (turnos = 1, solo a distancia, sin Atacar)", () => {
     const pj = jugador(), pj2 = jugador()
-    const { s, e } = conIncapacitado([pj, pj2])
+    const { s, e, otro } = conIncapacitado([pj, pj2])
     Dis.proteger(s, pj, e.ID)
     const B = Dis.motivoBloqueoProtegiendo
     const hechizo = (vias, tiempo) => ({ Mecanicas: { cast: { vias, tiempo } } })
@@ -206,7 +208,7 @@ test("Proteger: restricciones de acciones (turnos = 1, solo a distancia, sin Ata
     assert.equal(B(pj2, { tipo: "attack" }), null, "quien no protege no tiene restricciones")
     // Mirar sigue funcionando
     Dis.inicioTurnoJugador(s, pj)
-    assert.equal(Dis.cambiarMirada(s, pj, { postura: "lado" }).ok, true)
+    assert.equal(Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: otro.ID }).ok, true)
 })
 
 // ─── Arraigo, Desprendimiento, Remanente ─────────────────────────────────────

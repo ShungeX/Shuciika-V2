@@ -14,8 +14,10 @@
 const TIPOS = {
     INICIO: 'inicio',
     MENSAJE: 'mensaje',
+    ACCION: 'accion',
     CONDICION: 'condicion',
     VARIABLE: 'variable',
+    ALEATORIO: 'aleatorio',
     FIN: 'fin',
     NOTA: 'nota',
 };
@@ -24,9 +26,48 @@ const SALIDA_DEFECTO = 'salida';
 const SALIDA_SI = 'si';
 const SALIDA_NO = 'no';
 const SALIDA_TIMEOUT = 'timeout';
+/** Salida i de un nodo Aleatorio. */
+const salidaAleatoria = (i) => `op:${i}`;
+const MIN_OPCIONES_ALEATORIAS = 2;
+const MAX_OPCIONES_ALEATORIAS = 10;
+const PESO_MAX = 100;
 
-/** Los pasos de control no se envían a Discord: dirigen el flujo. */
-const CONTROLES = new Set(['condicion', 'variable', 'fin']);
+/** Los controles avanzan sin crear un mensaje de diálogo ni esperar respuesta. */
+const CONTROLES = new Set([TIPOS.CONDICION, TIPOS.VARIABLE, TIPOS.ACCION, TIPOS.ALEATORIO, TIPOS.FIN]);
+
+/**
+ * Opciones de un nodo Aleatorio: de 2 a 10, cada una con un peso entero de 1 a 100.
+ * Devuelve null si el nodo no tiene opciones suficientes.
+ */
+function sanearAleatorio(data) {
+    const crudas = Array.isArray(data?.opciones) ? data.opciones.slice(0, MAX_OPCIONES_ALEATORIAS) : [];
+    if (crudas.length < MIN_OPCIONES_ALEATORIAS) return null;
+    const opciones = crudas.map(o => {
+        const peso = Math.round(Number(o?.peso));
+        return { peso: Number.isFinite(peso) ? Math.min(PESO_MAX, Math.max(1, peso)) : 1 };
+    });
+    return { opciones, noRepetir: data?.noRepetir === true };
+}
+
+// Lista cerrada. Nunca se ejecutan comandos arbitrarios del texto del editor.
+function sanearAccion(data) {
+    const actionType = data?.actionType;
+    if (['inventory', 'close_inventory', 'perfil'].includes(actionType)) return { actionType };
+
+    const actionParam = typeof data?.actionParam === 'string' ? data.actionParam.trim() : '';
+    if (!actionParam || actionParam.length > 100 || /[{}\r\n]/.test(actionParam)) return null;
+    if (actionType === 'dar_hechizo') return { actionType, actionParam };
+    // Roles: solo el ID. Qué roles se pueden tocar lo decide el bot al ejecutar.
+    if (actionType === 'dar_rol' || actionType === 'quitar_rol') {
+        return /^\d{17,20}$/.test(actionParam) ? { actionType, actionParam } : null;
+    }
+    if (actionType !== 'item') return null;
+
+    const clave = /^(.+)_(\d+)$/.exec(actionParam);
+    const cantidad = data.cantidad === undefined ? 1 : data.cantidad;
+    if (!clave || !Number.isSafeInteger(Number(clave[2])) || !Number.isSafeInteger(cantidad) || cantidad < 1) return null;
+    return { actionType, actionParam, cantidad };
+}
 
 function esSelect(comp) {
     if (!comp || typeof comp !== 'object') return false;
@@ -96,6 +137,7 @@ function compilarGrafo(doc) {
 
     const salidasDe = (nodo) => {
         if (nodo.type === TIPOS.CONDICION) return [SALIDA_SI, SALIDA_NO];
+        if (nodo.type === TIPOS.ALEATORIO) return (sanearAleatorio(nodo.data)?.opciones || []).map((_, i) => salidaAleatoria(i));
         if (nodo.type === TIPOS.FIN || nodo.type === TIPOS.NOTA) return [];
         if (nodo.type === TIPOS.MENSAJE) {
             const { botones, selects } = componentesDePaso(nodo.data?.paso);
@@ -140,6 +182,29 @@ function compilarGrafo(doc) {
                 condicion: nodo.data?.condicion || null,
                 siStep: destinoDe(nodo.id, SALIDA_SI),
                 noStep: destinoDe(nodo.id, SALIDA_NO),
+            };
+        }
+
+        if (nodo.type === TIPOS.ALEATORIO) {
+            const saneado = sanearAleatorio(nodo.data);
+            // Un Aleatorio sin opciones suficientes no tiene a dónde elegir: termina
+            if (!saneado) return { step: i, control: 'fin', onComplete: null };
+            return {
+                step: i,
+                control: 'aleatorio',
+                nodoId: nodo.id,
+                noRepetir: saneado.noRepetir,
+                opciones: saneado.opciones.map((o, oi) => ({ peso: o.peso, step: destinoDe(nodo.id, salidaAleatoria(oi)) })),
+            };
+        }
+
+        if (nodo.type === TIPOS.ACCION) {
+            return {
+                step: i,
+                control: 'accion',
+                nodoId: nodo.id,
+                ...sanearAccion(nodo.data),
+                nextStep: destinoDe(nodo.id, SALIDA_DEFECTO),
             };
         }
 
@@ -254,6 +319,9 @@ module.exports = {
     SALIDA_SI,
     SALIDA_NO,
     SALIDA_TIMEOUT,
+    sanearAccion,
+    sanearAleatorio,
+    salidaAleatoria,
     compilarGrafo,
     pasosDeDialogo,
     invalidarCache,

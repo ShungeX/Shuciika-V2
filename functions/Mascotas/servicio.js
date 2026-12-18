@@ -24,6 +24,22 @@ const deps = {
         isItem: true, ID: obj.ID, Region: obj.Region, Nombre: obj.Nombre, cantidad: 1,
     }),
     definicion: (region, id) => catalogoObjetos.getObjetoPorId(region, id),
+    paqueteBienvenida: (characterId) => require("./bienvenida").entregar(characterId),
+    // El catálogo en memoria solo se recarga si se edita desde el dashboard de ESTE proceso; para el
+    // tiempo de eclosión se lee el objeto de la base de datos y así siempre es el real.
+    definicionActual: async (region, id) => {
+        try {
+            const doc = await rol.collection("Objetos_globales").findOne(
+                { _id: region },
+                { projection: { Objetos: { $elemMatch: { ID: { $in: [Number(id), String(id)] } } } } }
+            )
+            const obj = doc?.Objetos?.[0]
+            if (obj) return { ...obj, Region: obj.Region || region }
+        } catch (error) {
+            console.warn("[Mascotas] No se pudo leer el huevo de la base de datos, se usa el catálogo:", error?.message || error)
+        }
+        return catalogoObjetos.getObjetoPorId(region, id)
+    },
 }
 
 const fallo = (motivo, extra = {}) => ({ ok: false, motivo, ...extra })
@@ -38,6 +54,14 @@ function itemEnInventario(character, obj) {
 }
 
 const tieneIncubadora = (character) => Boolean(itemEnInventario(character, C.HUEVO.INCUBADORA))
+
+/** Cuántas incubadoras tiene el personaje en el inventario. */
+const contarIncubadoras = (character) => inventarioDe(character)
+    .filter(i => Number(i.ID) === C.HUEVO.INCUBADORA.ID && (!i.Region || i.Region === C.HUEVO.INCUBADORA.Region))
+    .reduce((s, i) => s + Math.max(0, Number(i.Cantidad ?? 1) || 0), 0)
+
+/** Definición del objeto huevo al día (tiempo de eclosión incluido). */
+const definicionActual = (region, id) => deps.definicionActual(region, id)
 
 /** _id del personaje activo de un usuario de Discord (para saber si el panel que ve es el suyo). */
 async function idPersonajeActivo(discordId) {
@@ -124,9 +148,18 @@ async function leer(characterId, { reconocer = false } = {}) {
             const { set, unset } = N.eclosionar(doc, { ahora, activa: !hayActiva, azar: deps.azar })
             hayActiva = true
             if (reconocer) set.nacimiento.visto = true
-            await mascotas.updateOne({ _id: doc._id, etapa: N.ETAPA_HUEVO }, { $set: set, $unset: unset })
+            const nacio = await mascotas.updateOne({ _id: doc._id, etapa: N.ETAPA_HUEVO }, { $set: set, $unset: unset })
             const pet = { ...doc, ...set }
             delete pet.huevo
+            // Primera mascota del personaje: la AIBO le manda su paquete de cuidados (solo quien la hizo nacer)
+            if (nacio.modifiedCount === 1) {
+                const enviado = await Promise.resolve(deps.paqueteBienvenida(characterId))
+                    .catch(e => { console.error("[Mascotas] No se pudo enviar el paquete de bienvenida:", e?.message || e); return false })
+                if (enviado) {
+                    await mascotas.updateOne({ _id: doc._id }, { $set: { "nacimiento.paquete": true } })
+                    pet.nacimiento.paquete = true
+                }
+            }
             pets.push(pet)
             if (reconocer) avisos.push({ tipo: "nacio", pet })
             continue
@@ -229,14 +262,14 @@ async function renombrar({ character, petId, nombre }) {
     const doc = await mascotaDe(character, petId)
     if (!doc) return fallo("mascota_no_encontrada")
     await mascotas.updateOne({ _id: doc._id }, { $set: { Nombre: limpio } })
-    return { ok: true, nombre: limpio }
+    return { ok: true, nombre: limpio, pet: { ...doc, Nombre: limpio } }
 }
 
 // ─── Huevos ──────────────────────────────────────────────────────────────────
 
 /**
  * Qué formas de criar un huevo tiene disponibles el personaje ahora mismo.
- * @returns {Promise<{ manual: { ok: boolean, motivo?: string }, incubadora: { ok: boolean, motivo?: string }, lleno: boolean }>}
+ * @returns {Promise<{ manual: { ok: boolean, motivo?: string }, incubadora: { ok: boolean, motivo?: string }, lleno: boolean, incubadoras: number }>}
  */
 async function opcionesDeCrianza({ character, soul }) {
     const { mascotas: pets, huevos } = await leer(character._id)
@@ -252,7 +285,7 @@ async function opcionesDeCrianza({ character, soul }) {
         : !tieneIncubadora(character) ? fallo("sin_incubadora")
             : enIncubadora ? fallo("incubadora_ocupada")
                 : { ok: true }
-    return { manual, incubadora, lleno }
+    return { manual, incubadora, lleno, incubadoras: contarIncubadoras(character) }
 }
 
 /**
@@ -261,10 +294,13 @@ async function opcionesDeCrianza({ character, soul }) {
  * @param {string} p.region - región del objeto huevo
  * @param {number|string} p.id - ID del objeto huevo
  * @param {boolean} p.incubadora
+ * @param {string|null} [p.especieId] - solo el huevo administrador: especie que nacerá
  */
-async function empezarHuevo({ character, soul, region, id, incubadora }) {
-    const def = deps.definicion(region, id)
+async function empezarHuevo({ character, soul, region, id, incubadora, especieId = null }) {
+    const def = await deps.definicionActual(region, id)
     if (!def || !N.esObjetoHuevo(def)) return fallo("no_es_huevo")
+    const admin = N.esHuevoAdmin({ ...def, Region: def.Region || region })
+    if (admin && !C.ESPECIES[especieId]) return fallo("especie_invalida", { objeto: def })
     const objeto = { ID: Number(def.ID), Region: def.Region || region, Nombre: def.Nombre }
     if (!itemEnInventario(character, objeto)) return fallo("sin_huevo", { objeto: def })
 
@@ -275,7 +311,10 @@ async function empezarHuevo({ character, soul, region, id, incubadora }) {
     const consumo = await deps.consumirObjeto(character._id, objeto)
     if (!consumo?.success) return fallo("sin_huevo", { objeto: def })
 
-    const doc = N.crearHuevo({ characterId: character._id, def: { ...def, Region: objeto.Region }, incubadora, ahora: deps.ahora() })
+    const doc = N.crearHuevo({
+        characterId: character._id, def: { ...def, Region: objeto.Region }, incubadora, ahora: deps.ahora(),
+        especieId: admin ? especieId : null,
+    })
     try {
         await mascotas.insertOne(doc)
     } catch (error) {
@@ -337,7 +376,7 @@ async function moverIncubadora({ character, soul, huevoId, meter }) {
 
 module.exports = {
     deps,
-    itemEnInventario, tieneIncubadora, idPersonajeActivo, energiaDe, gastarEnergia,
+    itemEnInventario, tieneIncubadora, contarIncubadoras, definicionActual, idPersonajeActivo, energiaDe, gastarEnergia,
     leer, cargar, cuidarMascota, activar, renombrar, limpiarNombre,
     opcionesDeCrianza, empezarHuevo, cuidarHuevo, moverIncubadora,
 }

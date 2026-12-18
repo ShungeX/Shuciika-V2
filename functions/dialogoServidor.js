@@ -151,13 +151,20 @@ async function correr(client, doc, estado) {
         estado.paso = i;
 
         if (esPasoDeControl(paso)) {
-            if (paso.control === 'variable') {
+            if (paso.control === 'accion') {
+                // Un guion de servidor no tiene personaje destinatario.
+                i = Number(paso.nextStep);
+            } else if (paso.control === 'variable') {
                 const { aplicarSetVar } = require('../interaction/dialogoAcciones');
                 for (const sv of paso.setVars || []) aplicarSetVar(datos, doc, sv);
                 i = Number(paso.nextStep);
             } else if (paso.control === 'condicion') {
                 const { evaluarCondicion } = require('./dialogoCondiciones');
                 i = Number(evaluarCondicion(paso.condicion, contexto(), doc.variables) ? paso.siStep : paso.noStep);
+            } else if (paso.control === 'aleatorio') {
+                // Sin jugador no hay «última opción» que evitar: cada pasada elige libre
+                const { elegirOpcionAleatoria } = require('./dialogoManager');
+                i = Number(paso.opciones[elegirOpcionAleatoria(paso.opciones)]?.step ?? pasos.length);
             } else {
                 finHook = paso.onComplete || null;
                 i = pasos.length;

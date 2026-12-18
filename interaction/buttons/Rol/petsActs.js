@@ -15,9 +15,11 @@ const C = require("../../../config/configPets");
 //   huevos   → panel de huevos en crianza            mascotas-u--huevos-{origen}
 //   cuidar   → alimentar|limpiar|jugar|dormir        mascotas-u--cuidar-{petId}-{accion}-{origen}
 //   renombrar→ abre el modal del nombre              mascotas-u--renombrar-{petId}-{origen}
+//   bautizar → el mismo modal desde la tarjeta de nacimiento   mascotas-u--bautizar-{petId}
 //   huevo    → limpieza|carino|calor                 mascotas-u--huevo-{huevoId}-{clave}-{origen}
 //   incubar  → meter|sacar de la incubadora          mascotas-u--incubar-{huevoId}-{meter|sacar}-{origen}
-//   nuevo    → empieza a criar un huevo              mascotas-u--nuevo-[{region}]-{id}-{manual|incubadora}
+//   nuevo    → empieza a criar un huevo              mascotas-u--nuevo-[{region}]-{id}-{manual|incubadora}[-{especieId}]
+//              (especieId solo en el huevo administrador)
 //   origen: "p" panel dentro de /rol perfil · "e" mensaje efímero (abierto desde el inventario)
 module.exports = crearBoton({
     customId: "mascotas",
@@ -28,7 +30,7 @@ module.exports = crearBoton({
     },
 
     ejecutar: async ({ interaction, character, soul, componentData: { extras } }) => {
-        const [accion, a, b, c] = extras;
+        const [accion, a, b, c, d] = extras;
         const userId = interaction.user.id;
         const efimero = (content) => interaction.reply({ content, flags: ["Ephemeral"], allowedMentions: { parse: [] } });
         const pintar = async (pantalla) => {
@@ -54,21 +56,23 @@ module.exports = crearBoton({
             const aviso = r.desperto
                 ? `\`[☀️]\` **${nombre}** se despierta y se estira.`
                 : `\`[🐾]\` **${nombre}** ${r.cfg.hecho}.`;
-            await pintar(await pantallas.mascotas({ userId, character, puedeCuidar: true, origen, aviso }));
+            const momento = r.desperto ? "despertar" : b;
+            await pintar(await pantallas.mascotas({ userId, character, puedeCuidar: true, origen, aviso, momento }));
 
             if (r.subioNivel || r.subioEtapa) {
-                await interaction.followUp({ components: vista.mensajeCambio(r), flags: pantallas.V2_EFIMERO, allowedMentions: { parse: [] } }).catch(() => { });
+                await interaction.followUp({ components: await pantallas.cambio(r), flags: pantallas.V2_EFIMERO, allowedMentions: { parse: [] } }).catch(() => { });
             }
             return;
         }
 
-        if (accion === "renombrar") {
+        if (accion === "renombrar" || accion === "bautizar") {
+            const alNacer = accion === "bautizar";
             const modal = new ModalBuilder()
-                .setCustomId(crearCustomId({ action: "mascotaNombre", userId, characterId: "", extras: [a, origenDe(b)] }))
-                .setTitle("Renombrar mascota")
+                .setCustomId(crearCustomId({ action: "mascotaNombre", userId, characterId: "", extras: [a, alNacer ? "n" : origenDe(b)] }))
+                .setTitle(alNacer ? "Ponle nombre a tu mascota" : "Renombrar mascota")
                 .addLabelComponents(
                     new LabelBuilder()
-                        .setLabel("Nuevo nombre")
+                        .setLabel(alNacer ? "Nombre" : "Nuevo nombre")
                         .setDescription(`De 2 a ${C.LIMITES.NOMBRE_MAX} caracteres`)
                         .setTextInputComponent(
                             new TextInputBuilder()
@@ -93,7 +97,7 @@ module.exports = crearBoton({
 
             const cfg = C.HUEVO.CUIDADOS[r.clave];
             const aviso = r.sobrecuidado
-                ? `\`[✨]\` ${cfg.verbo} de más el **${r.nombre}**: nacerá **${N.formatoDuracion(r.reduccionMs)}** antes. \`-${C.HUEVO.COSTO_ENERGIA}⚡\``
+                ? `\`[${cfg.emoji}]\` ${cfg.verbo} de más el **${r.nombre}**: nacerá **${N.formatoDuracion(r.reduccionMs)}** antes. \`-${C.HUEVO.COSTO_ENERGIA}⚡\``
                 : `\`[${cfg.emoji}]\` ${cfg.verbo} el **${r.nombre}** (+${Math.round(r.despues - r.antes)}%). \`-${C.HUEVO.COSTO_ENERGIA}⚡\``;
             return pintar(await pantallas.huevos({ userId, character, soul, origen, aviso }));
         }
@@ -115,12 +119,14 @@ module.exports = crearBoton({
 
         if (accion === "nuevo") {
             const incubadora = c === "incubadora";
-            const r = await servicio.empezarHuevo({ character, soul, region: a, id: b, incubadora });
+            const r = await servicio.empezarHuevo({ character, soul, region: a, id: b, incubadora, especieId: d || null });
             if (!r.ok) return efimero(vista.mensajeDe(r));
 
-            const aviso = incubadora
+            const especie = r.huevo.huevo.especie ? C.ESPECIES[r.huevo.huevo.especie] : null;
+            const aviso = (incubadora
                 ? `\`[🏠]\` Colocas el **${r.objeto.Nombre}** en la incubadora. Solo queda esperar.`
-                : `\`[🥚]\` Envuelves el **${r.objeto.Nombre}** con cuidado. A partir de ahora depende de ti.`;
+                : `\`[🥚]\` Envuelves el **${r.objeto.Nombre}** con cuidado. A partir de ahora depende de ti.`)
+                + (especie ? `\n-# De él nacerá **${especie.tipo}**.` : "");
             return pintar(await pantallas.huevos({ userId, character, soul, origen: "e", aviso }));
         }
 

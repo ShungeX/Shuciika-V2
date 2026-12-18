@@ -7,7 +7,7 @@ process.env.FORCE_COLOR_STDERR = '1';
 const progreso = require("./utils/progresoCarga");
 const entorno = require("./config/entorno");
 progreso.iniciar(
-  ["Módulos", "Discord", "MongoDB", "Configuración", "Catálogo", "Diálogos", "Servidor web", "Interacciones", "Comandos"],
+  ["Módulos", "Discord", "MongoDB", "Configuración", "Catálogo", "Diálogos", "Servidor web", "Emojis", "Interacciones", "Comandos"],
   { alTerminar: () => `v${client.config.version} · ${entorno.etiqueta}` }
 );
 progreso.comenzar("Módulos");
@@ -135,6 +135,15 @@ async function arrancar() {
 
   await Promise.all([discordListo, datosListos]);
   clientdb.setDiscordClient(client)
+
+  // Emojis de la aplicación por nombre (botones de mascotas, etc.): cada bot resuelve los suyos
+  await progreso.medir("Emojis", async () => {
+    const emojis = await require('./utils/emojisApp').cargar(client).catch((error) => {
+      console.warn("[Emojis] No se pudieron leer los emojis de la aplicación; se usarán los estándar:", error?.message || error);
+      return new Map();
+    });
+    return `${emojis.size} de la app`;
+  });
 
   cloudinary.config({
     cloud_name: process.env.CLOUD_NAME,

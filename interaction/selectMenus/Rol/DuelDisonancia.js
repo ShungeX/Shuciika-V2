@@ -4,7 +4,7 @@ const { crearStringSelectMenu } = require("../../../utils/constructores/crearCom
 
 // Disonancia en combate: selectores de Mirar, Actuar, Afinar y Proteger (combateUI.buildDisMenu).
 // customId: DuelDisonancia-{userId}-{characterId}-{sessionId}-{tipo}
-// value: mirar → "fijo*<id>" | "lado" | "neutral" · actuar → id de acción · afinar/proteger → id del objetivo
+// value: mirar → "fijo*<id>" | "lado" · actuar → id de acción · afinar/proteger → id del objetivo
 module.exports = crearStringSelectMenu({
     customId: "DuelDisonancia",
     soloAutor: true,

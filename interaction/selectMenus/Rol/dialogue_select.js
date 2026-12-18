@@ -29,7 +29,7 @@ module.exports = crearStringSelectMenu({
         if (!userData) {
             return interaction.reply({ content: "Este diálogo ya no está activo o ha expirado 〒▽〒", flags: ["Ephemeral"] });
         }
-        if (userData.stepResolved) {
+        if (userData.stepResolved || (userData.stepMessageId && interaction.message?.id !== userData.stepMessageId)) {
             return interaction.reply({ content: "El tiempo para responder ya ha expirado o ya se procesó una acción.", flags: ["Ephemeral"] });
         }
 

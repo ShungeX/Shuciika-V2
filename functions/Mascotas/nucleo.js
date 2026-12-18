@@ -31,6 +31,8 @@ const esHuevo = (doc) => doc?.etapa === ETAPA_HUEVO
 const tiposDe = (def) => (Array.isArray(def?.Tipo) ? def.Tipo : [def?.Tipo]).filter(Boolean)
 /** Un huevo es cualquier objeto cuyo Tipo incluya "Huevo". */
 const esObjetoHuevo = (def) => tiposDe(def).includes(C.HUEVO.TIPO_OBJETO)
+/** Huevo administrador (pruebas): quien lo usa elige la especie que nacerá. */
+const esHuevoAdmin = (def) => Number(def?.ID) === C.HUEVO_ADMIN.ID && (!def?.Region || def.Region === C.HUEVO_ADMIN.Region)
 const esIncubadora = (obj) => Number(obj?.ID) === C.HUEVO.INCUBADORA.ID && (!obj?.Region || obj.Region === C.HUEVO.INCUBADORA.Region)
 
 // ─── Mascotas: necesidades ───────────────────────────────────────────────────
@@ -146,6 +148,25 @@ function estadosActivos(pet) {
     return lista.sort((a, b) => b.peso - a.peso)
 }
 
+// ─── Mascotas: animaciones ───────────────────────────────────────────────────
+
+/**
+ * Qué animación toca: la de la acción que acaba de pasar o, si no, la del estado más importante.
+ * @param {Object} pet - mascota ya puesta al día
+ * @param {string|null} [momento] - acción recién hecha (alimentar, limpiar, jugar, dormir, despertar, activar)
+ * @returns {string} clave de C.ANIMACIONES.ARCHIVOS
+ */
+function animacionDe(pet, momento = null) {
+    const A = C.ANIMACIONES
+    if (momento && A.ACCION[momento]) return A.ACCION[momento]
+    const activos = new Set([...Object.keys(pet?.penalizaciones || {}), ...bonificaciones(pet || {})])
+    for (const regla of A.ESTADO) {
+        if (regla.estado && activos.has(regla.estado)) return regla.animacion
+        if (regla.stat && porcentajeDe(pet, regla.stat) <= regla.hasta) return regla.animacion
+    }
+    return A.POR_DEFECTO
+}
+
 // ─── Mascotas: cuidado y progresión ──────────────────────────────────────────
 
 const modificadorDe = (pet) => C.modificadoresLv[pet.rareza] || C.modificadoresLv.Sencilla
@@ -244,7 +265,7 @@ function horasEclosion(def) {
 }
 
 /** Documento nuevo de un huevo en crianza. */
-function crearHuevo({ characterId, def, incubadora = false, ahora = Date.now(), id = nuevoId() }) {
+function crearHuevo({ characterId, def, incubadora = false, ahora = Date.now(), id = nuevoId(), especieId = null }) {
     const duracionMs = horasEclosion(def) * HORA
     const total = incubadora ? duracionMs * C.HUEVO.INCUBADORA_MULTIPLICADOR : duracionMs
     return {
@@ -261,6 +282,7 @@ function crearHuevo({ characterId, def, incubadora = false, ahora = Date.now(), 
             duracionMs,
             eclosionEn: Math.round(ahora + total),
             incubadora: Boolean(incubadora),
+            ...(especieId && C.ESPECIES[especieId] ? { especie: especieId } : {}),
             cuidado: Object.fromEntries(CLAVES_CUIDADO.map(k => [k, C.HUEVO.ESTADO_INICIAL])),
             cuidadoEn: ahora,
             dia: fechaLocal(ahora),
@@ -379,6 +401,8 @@ function cambiarIncubadora(original, meter, ahora = Date.now()) {
 
 /** Sortea la especie que nace de un huevo según su tabla (o la tabla por defecto). */
 function sortearEspecie(objeto, azar = Math.random) {
+    // Huevo administrador: la especie se eligió al empezar a criarlo
+    if (objeto?.especie && C.ESPECIES[objeto.especie]) return C.ESPECIES[objeto.especie]
     const tabla = C.TABLAS_HUEVO[`${objeto?.Region}:${Number(objeto?.ID)}`] || C.TABLAS_HUEVO.default
     const validas = tabla.filter(e => C.ESPECIES[e.especie] && e.peso > 0)
     const total = validas.reduce((s, e) => s + e.peso, 0)
@@ -399,7 +423,7 @@ function sortearEspecie(objeto, azar = Math.random) {
  */
 function eclosionar(doc, { ahora = Date.now(), activa = false, azar = Math.random } = {}) {
     const h = doc.huevo
-    const especie = sortearEspecie(h.objeto, azar)
+    const especie = sortearEspecie({ ...h.objeto, especie: h.especie }, azar)
     const calidad = h.incubadora ? C.HUEVO.CALIDAD_INCUBADORA : Math.round(estadoTotal(h, Math.min(ahora, h.eclosionEn)))
     const set = {
         etapa: "Bebé",
@@ -444,7 +468,7 @@ function formatoDuracion(ms) {
 
 module.exports = {
     MINUTO, HORA, DIA, ETAPA_HUEVO, STATS, CLAVES_CUIDADO,
-    nuevoId, fechaLocal, esHuevo, esObjetoHuevo, esIncubadora, tiposDe,
+    nuevoId, fechaLocal, esHuevo, esObjetoHuevo, esHuevoAdmin, esIncubadora, tiposDe, animacionDe,
     maximoDe, valorDe, porcentajeDe, estaDormida, bonificaciones, ritmoDesgaste,
     avanzarMascota, estadosActivos, registrarDiaCuidado, ganarXP, puntosDeAccion, cuidarMascota,
     claveDeAccion, horasEclosion, crearHuevo, barrasEn, estadoTotal, momentoRotura, resolverHuevo,

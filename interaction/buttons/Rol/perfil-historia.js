@@ -9,6 +9,12 @@ const { crearBoton } = require("../../../utils/constructores/crearComponente")
 const { construirPerfilV2, obtenerBannerPerfil, obtenerApoyoPerfil } = require("../../../handlers/CMDHandler/Rol/Personajes/Perfil")
 const { piezasApoyoPerfil, contarTextoV2 } = require("../../../functions/Premium/apoyo")
 
+// Peso y estatura se guardan como número sin unidad y pueden faltar (null)
+function conUnidad(valor, unidad) {
+    if (valor === null || valor === undefined || String(valor).trim() === "") return "No especificado"
+    return isNaN(valor) ? String(valor) : `${valor}${unidad}`
+}
+
 
 module.exports = crearBoton({
     customId: "perfil_options",
@@ -218,8 +224,8 @@ module.exports = crearBoton({
                                         "\n-# `🎭` *Personalidad:* " + character.perfil.Personalidad + "\n-# `🛫` *Ciudad de origen:* " + character.perfil.CiudadOrg +
                                         "\n-# `👑` *Linaje familiar:* " + (character.perfil.Familia ? character.perfil.Familia : "No especificado") +
                                         "\n-# `🏈` *Especialidad:* " + character.perfil.Especialidad +
-                                        "\n-# `🪨` *Peso:* " + character.perfil.Peso +
-                                        "\n-# `📏` *Estatura:* " + character.perfil.Estatura +
+                                        "\n-# `🪨` *Peso:* " + conUnidad(character.perfil.Peso, "kg") +
+                                        "\n-# `📏` *Estatura:* " + conUnidad(character.perfil.Estatura, "cm") +
                                         "\n\n-# `🔮` *Rol:* " + character.estado.Rol + "\n-# `💳` *ID:* " + character._id +
                                         "\n-# `🎉` *Fecha de creacion:* " + `<t:${character.metadata.fechaCreacion}:R>`
                                 }

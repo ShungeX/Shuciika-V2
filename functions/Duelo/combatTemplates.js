@@ -13,6 +13,9 @@ function etiquetaNivel(c) {
 function bloqueCombatiente(c, info, encabezado = "##") {
     const esTurno = info.actorId != null && String(info.actorId) === String(c.ID) && !c.defeated
     const estado = c.defeated ? " 💀" : (esTurno ? " ⟡ *En turno*" : "")
+    // Disonancia: la vista pública no puede revelar lo que solo da Mirar fijo (vida, maná, efectos)
+    const pista = info.ocultar ? info.ocultar(c) : null
+    if (pista) return [`${encabezado} ${c.Nombre} (${etiquetaNivel(c)})${c.isNPC ? " - [NPC]" : ""}${estado}`, `-# *${pista}*`].join(NL)
     return [
         `${encabezado} ${c.Nombre} (${etiquetaNivel(c)})${c.isNPC ? " - [NPC]" : ""}${estado}`,
         "*`HP:`* " + barraCustom(c.HP, c.stats?.hpMax ?? c.HP, 1),

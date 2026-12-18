@@ -154,7 +154,8 @@ const ZONAS = Object.freeze({
 const PROPUESTAS = Object.freeze({
     // 4.2: costos de cambio de mirada que el documento deja como propuesta
     MIRAR_FIJO_A_FIJO_GASTA_TURNO: true,      // PROPUESTA: Fijo A → Fijo B consume el turno
-    MIRAR_FIJO_A_LADO_GASTA_TURNO: true,      // PROPUESTA: Fijo → De lado consume el turno
+    // DECIDIDO (Angel, 2026-12-12): ya no existe Neutral. Se empieza mirando de reojo (con sus
+    // efectos), y volver de Fijo a De reojo es gratis, como el antiguo Fijo → Neutral.
     MIRAR_LADO_A_FIJO_GRATIS: true,           // PROPUESTA: De lado → Fijo es gratis
     MIRAR_AUTO_DESFIJAR: true,                // PROPUESTA 4.3: auto-desfijar sin gastar el cambio
     ACTUAR_SIN_FIJAR_SOLO_GENERALES: true,    // PROPUESTA 4.4: sin fijar solo acciones generales

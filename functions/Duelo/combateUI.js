@@ -12,6 +12,20 @@ const { ModalBuilder,
     CheckboxGroupBuilder,
     CheckboxBuilder } = require("discord.js")
 const { crearCustomId } = require("../../utils/constructores/customId")
+
+// ─── Emojis del servidor para la Disonancia y el panel Instinto (cambiarlos solo aquí) ──
+// Botones y selectores usan el objeto; los textos usan emojiTexto(). animated: true = <a:...>
+const EMOJI_DIS = Object.freeze({
+    instinto: Object.freeze({ name: "650525windrose", id: "1582270251675033620" }),
+    mirada: Object.freeze({ name: "mirada", id: "1582269324423335967", animated: true }),
+    regresar: Object.freeze({ name: "regresar", id: "1582269325849530399" }),
+    dejarIr: Object.freeze({ name: "vampirito", id: "1582269320350670899", animated: true }),
+    afinar: Object.freeze({ name: "marimba", id: "1582269318425612368", animated: true }),
+    proteger: Object.freeze({ name: "escudo", id: "1582269328387084478" }),
+    huir: Object.freeze({ name: "runningAway", id: "1582269670105550878", animated: true }),
+    actuar: Object.freeze({ name: "sparkles", id: "1582269322502471891", animated: true }),
+})
+const emojiTexto = (e) => `<${e.animated ? "a" : ""}:${e.name}:${e.id}>`
 const contenedores = require("../Contenedores/nucleo")
 
 
@@ -261,14 +275,28 @@ class CombatUI {
             sesion._uiPendiente = true
             return sesion._uiEnCurso
         }
-        sesion._uiEnCurso = (async () => {
-            do {
-                sesion._uiPendiente = false
-                if (sesion._uiFinal) break
-                await this._actualizarAhora(sesion, client)
-            } while (sesion._uiPendiente)
-        })().finally(() => { sesion._uiEnCurso = null })
-        return sesion._uiEnCurso
+        // `let` (no `const`): el finally la lee; siempre después de al menos un await, así que para
+        // entonces ya está asignada
+        let vuelta = null
+        vuelta = (async () => {
+            try {
+                do {
+                    sesion._uiPendiente = false
+                    if (sesion._uiFinal) break
+                    await this._actualizarAhora(sesion, client)
+                } while (sesion._uiPendiente)
+            } finally {
+                // La cola se libera EN EL MISMO instante en que el bucle decide terminar. Antes se
+                // liberaba en un .finally() posterior: un update() que llegaba en ese hueco (p. ej.
+                // cuando empezaba el turno del jugador) solo marcaba _uiPendiente y nadie lo
+                // atendía → el jugador en turno se quedaba sin botones hasta el AFK.
+                if (sesion._uiEnCurso === vuelta) sesion._uiEnCurso = null
+            }
+            // Red de seguridad: si algo quedó pendiente (o un dibujo falló), se vuelve a dibujar
+            if (sesion._uiPendiente && !sesion._uiFinal) this.update(sesion, client).catch(e => console.error("[CombatUI] Error al redibujar:", e))
+        })()
+        sesion._uiEnCurso = vuelta
+        return vuelta
     }
 
     async _actualizarAhora(sesion, client) {
@@ -282,27 +310,49 @@ class CombatUI {
         const primeraVez = !sesion.mensajes.espectador.messageId
 
         //Espectador (canal público)
-        const componenteEspectador = this.buildEspectador(sesion, actor)
-        await this._enviarOeditar(client, sesion.mensajes.espectador, componenteEspectador, primeraVez)
+        let fallo = false
+        try {
+            const componenteEspectador = this.buildEspectador(sesion, actor)
+            if (!(await this._enviarOeditar(client, sesion.mensajes.espectador, componenteEspectador, primeraVez))) fallo = true
+        } catch (e) {
+            console.error("[CombatUI] Error al armar la vista del espectador:", e)
+            fallo = true
+        }
 
         //Mensajes individuales (MD de cada jugador, incluyendo derrotados)
+        // Cada jugador por separado: un error con uno ya no deja sin actualizar a los demás
         for (const combatiente of sesion.getAllCombatientes()) {
             if (combatiente.isNPC) continue
             if (!combatiente.ownerId || String(combatiente.ownerId).startsWith("NPC_")) continue
+            try {
+                const esSuTurno = !combatiente.defeated && String(actor?.ID) === String(combatiente.ID)
+                const esEquipo1 = sesion.teams[0].some(c => String(c.ID) === String(combatiente.ID))
+                const rivales = esEquipo1 ? sesion.teams[1] : sesion.teams[0]
 
-            const esSuTurno = !combatiente.defeated && String(actor?.ID) === String(combatiente.ID)
-            const esEquipo1 = sesion.teams[0].some(c => String(c.ID) === String(combatiente.ID))
-            const rivales = esEquipo1 ? sesion.teams[1] : sesion.teams[0]
+                const componente = this.buildActorMessages(sesion, null, esSuTurno, combatiente, rivales)
 
-            const componente = this.buildActorMessages(sesion, null, esSuTurno, combatiente, rivales)
+                const ok = await this._enviarOeditar(
+                    client,
+                    sesion.mensajes.jugadores.get(combatiente.ownerId),
+                    componente,
+                    primeraVez,
+                    combatiente.ownerId
+                )
+                if (!ok) fallo = true
+            } catch (e) {
+                console.error(`[CombatUI] Error al armar el panel de ${combatiente.Nombre}:`, e)
+                fallo = true
+            }
+        }
 
-            await this._enviarOeditar(
-                client,
-                sesion.mensajes.jugadores.get(combatiente.ownerId),
-                componente,
-                primeraVez,
-                combatiente.ownerId
-            )
+        // Si alguna vista no llegó a Discord, se redibuja en un momento (una sola vez a la vez):
+        // así un fallo puntual no deja al jugador en turno sin botones hasta el AFK
+        if (fallo && !sesion._uiFinal && !sesion._uiRescate) {
+            sesion._uiRescate = setTimeout(() => {
+                sesion._uiRescate = null
+                if (!sesion._uiFinal) this.update(sesion, client).catch(e => console.error("[CombatUI] Error al redibujar:", e))
+            }, 2500)
+            sesion._uiRescate.unref?.()
         }
     }
 
@@ -349,36 +399,45 @@ class CombatUI {
 
     async _enviarOeditar(client, referencia, componente, primeraVez, userId = null) {
         if (userId && (typeof userId !== 'string' || userId.startsWith('NPC_') || isNaN(Number(userId)))) {
-            return; // No enviar MD a NPCs
+            return true; // No enviar MD a NPCs (no es un fallo: no hay nada que reintentar)
         }
+        if (!referencia) return false
 
-        try {
-            if (primeraVez) {
-                let message
-                if (userId) {
-                    // MD del jugador
-                    const user = await client.users.fetch(userId)
-                    const dm = await user.createDM()
-                    message = await dm.send({ components: componente, flags: ["IsComponentsV2"] })
+        // Reintenta los fallos puntuales (5xx, tiempo de espera): una vista perdida podía dejar al
+        // jugador en turno sin botones. Devuelve si la vista llegó a Discord.
+        const ESPERAS_MS = [0, 600, 1500]
+        let ultimoError = null
+        for (const espera of ESPERAS_MS) {
+            if (espera) await new Promise(r => setTimeout(r, espera))
+            try {
+                if (primeraVez || !referencia?.messageId) {
+                    let message
+                    if (userId) {
+                        // MD del jugador
+                        const user = await client.users.fetch(userId)
+                        const dm = await user.createDM()
+                        message = await dm.send({ components: componente, flags: ["IsComponentsV2"] })
+                    } else {
+                        // Canal del espectador — primera vez: SEND no fetch
+                        const channel = await client.channels.fetch(referencia.channelId)
+                        message = await channel.send({ components: componente, flags: ["IsComponentsV2"] })
+                    }
                     referencia.messageId = message.id
                     referencia.channelId = message.channelId
                 } else {
-                    // Canal del espectador — primera vez: SEND no fetch
+                    // Editar el mensaje existente con una sola llamada (antes: fetch forzado + edit = 2)
                     const channel = await client.channels.fetch(referencia.channelId)
-                    message = await channel.send({ components: componente, flags: ["IsComponentsV2"] })
-                    referencia.messageId = message.id
-                    referencia.channelId = message.channelId
+                    await channel.messages.edit(referencia.messageId, { components: componente, flags: ["IsComponentsV2"] })
                 }
-            } else {
-                // No es primera vez — editar el mensaje existente
-                const channel = await client.channels.fetch(referencia.channelId)
-                const message = await channel.messages.fetch(referencia.messageId, { force: true })
-                await message.edit({ components: componente, flags: ["IsComponentsV2"] })
+                return true
+            } catch (e) {
+                ultimoError = e
+                // Mensaje borrado o sin permisos: reintentar no sirve
+                if ([10003, 10008, 50001, 50007, 50013].includes(e?.code)) break
             }
-        } catch (e) {
-            console.error("CombatUI._enviarOEditar error:", e)
         }
-
+        console.error("CombatUI._enviarOEditar error:", ultimoError)
+        return false
     }
 
     /**
@@ -402,6 +461,10 @@ class CombatUI {
             ultimasAcciones: sesion.log.slice(-6).map(log => asciiText(log)).join('\n'),
             efectos: (c) => this.formatEfectos(c, sesion)
         };
+        // Disonancia: de los NPC el espectador solo ve la pista cualitativa (como sin Mirar fijo).
+        // Si no, cualquier participante podría mirar el canal público para leer sus estadísticas.
+        const Dis = require("../Disonancia")
+        if (Dis.activo(sesion)) info.ocultar = (c) => (c.isNPC && !c.defeated ? Dis.pista(c) : null)
 
         const [equipo1, equipo2] = sesion.teams;
         if (equipo1.length === 1 && equipo2.length === 1) {
@@ -571,7 +634,7 @@ class CombatUI {
             const max = a.stats?.hpMax ?? a.HP
             // barraCustom ya escribe la vida actual/máxima al final de la barra
             const estado = (a.defeated || a.HP <= 0)
-                ? (a.dis?.estado === "afinado" ? "✨ *afinada*" : "💀 *derrotado*")
+                ? (a.dis?.estado === "afinado" ? `${emojiTexto(EMOJI_DIS.afinar)} *afinada*` : "💀 *derrotado*")
                 : barraCustom(a.HP, max, 1, 5)
             // Disonancia: criatura incapacitada por Desprendimiento (no actúa; hay que protegerla)
             let extra = ""
@@ -604,17 +667,17 @@ class CombatUI {
     /** Rivales: con Mirar fijo, todo (HP, D, Arraigo, estado); sin fijar, solo la pista de HP. */
     listaRivalesDisonancia(sesion, actor, rivales) {
         const Dis = require("../Disonancia")
-        const iconos = { pasivo: "🕊️ en calma", vacilante: "🌀 vacilante", afinado: "✨ afinado", dejado: "🕊️ se aleja", muerto: "💀", destruido: "💨 deshecho" }
+        const iconos = { pasivo: "🕊️ en calma", vacilante: "🌀 vacilante", afinado: `${emojiTexto(EMOJI_DIS.afinar)} afinado`, dejado: "🕊️ se aleja", muerto: "💀", destruido: "💨 deshecho" }
         return rivales.map(r => {
             const levelTag = etiquetaPoder(r, "Lv")
             if (r.defeated && r.dis) return `❧ **${r.Nombre}**: ${iconos[r.dis.estado] ?? "💀"}`
             if (r.defeated) return `❧ **${r.Nombre} (${levelTag})**: 💀`
             const info = Dis.infoObjetivo(sesion, actor, r)
             if (!info.completa) {
-                const fijo = actor?.disCombate?.mirada?.postura === "lado" ? " · 👁️ de reojo" : ""
+                const fijo = actor?.disCombate?.mirada?.postura === "lado" ? ` · ${emojiTexto(EMOJI_DIS.mirada)} de reojo` : ""
                 return `❧ **${r.Nombre} (${levelTag})**:\n-# *${info.pista}*${fijo}`
             }
-            let s = `❧ **${r.Nombre} (${levelTag})** · 👁️ *mirada fija*\n-# ${barraCustom(info.hp, info.hpMax, 1, 10)}`
+            let s = `❧ **${r.Nombre} (${levelTag})** · ${emojiTexto(EMOJI_DIS.mirada)} *mirada fija*\n-# ${barraCustom(info.hp, info.hpMax, 1, 10)}`
             if (info.dMax) s += `\n-# Disonancia: ${this._barraDis(info.d, info.dMax, 5)}`
             if (info.arraigoTexto) s += `\n-# Arraigo: ${info.arraigoTexto}`
             if (info.estado && iconos[info.estado]) s += `\n-# Estado: ${iconos[info.estado]}`
@@ -635,15 +698,15 @@ class CombatUI {
         const incaps = Dis.sesion.incapacitados(sesion).filter(i => !Dis.protegerMod.protectorDe(sesion, i.ID))
         // Mirar no va aquí: está dentro de Instinto
         const fila = [
-            { type: 2, style: 2, label: "Actuar", emoji: { name: "🎵" }, disabled: false, custom_id: id("dis_actuar") },
-            { type: 2, style: 3, label: "Afinar", emoji: { name: "✨" }, disabled: c.afinoEsteTurno || !afinables.length || !Dis.jugador.puedeAfinar(actor.disJugador), custom_id: id("dis_afinar") },
+            { type: 2, style: 2, label: "Actuar", emoji: EMOJI_DIS.actuar, disabled: false, custom_id: id("dis_actuar") },
+            { type: 2, style: 3, label: "Afinar", emoji: EMOJI_DIS.afinar, disabled: c.afinoEsteTurno || !afinables.length || !Dis.jugador.puedeAfinar(actor.disJugador), custom_id: id("dis_afinar") },
             c.protegiendo
-                ? { type: 2, style: 2, label: "Dejar de proteger", emoji: { name: "🛡️" }, disabled: false, custom_id: id("dis_dejar_proteger") }
-                : { type: 2, style: 2, label: "Proteger", emoji: { name: "🛡️" }, disabled: !incaps.length, custom_id: id("dis_proteger") },
+                ? { type: 2, style: 2, label: "Dejar de proteger", emoji: EMOJI_DIS.proteger, disabled: false, custom_id: id("dis_dejar_proteger") }
+                : { type: 2, style: 2, label: "Proteger", emoji: EMOJI_DIS.proteger, disabled: !incaps.length, custom_id: id("dis_proteger") },
         ]
         // Huir no va aquí: está dentro de Instinto (solo en exploración)
         if (Dis.puedeDejarIr(sesion)) {
-            fila.push({ type: 2, style: 3, label: "Dejar ir", emoji: { name: "🕊️" }, disabled: false, custom_id: id("dis_dejar_ir") })
+            fila.push({ type: 2, style: 3, label: "Dejar ir", emoji: EMOJI_DIS.dejarIr, disabled: false, custom_id: id("dis_dejar_ir") })
         }
         return fila
     }
@@ -659,12 +722,17 @@ class CombatUI {
         const enemigos = Dis.sesion.enemigosActivos(sesion)
         let titulo, placeholder, opciones = []
         if (tipo === "mirar") {
-            titulo = "### Mirar\n-# Un cambio gratis por turno. Con la mirada fija ves todo de tu objetivo, mientras lo mantengas."
+            // Se empieza mirando de reojo: esa opción solo vuelve a aparecer tras fijar a alguien
+            const m = actor.disCombate?.mirada
+            const fijoEn = m?.postura === "fijo" ? String(m.objetivoId) : null
+            titulo = fijoEn
+                ? "### Mirar\n-# Un cambio gratis por turno. Vuelve a mirar de reojo o fija la mirada en otro (eso gasta tu turno)."
+                : "### Mirar\n-# Estás mirando de reojo. Un cambio gratis por turno: con la mirada fija ves todo de tu objetivo, mientras la mantengas."
             placeholder = "¿Hacia dónde miras?"
             opciones = [
-                ...enemigos.map(e => ({ label: `Fijar la mirada en ${e.Nombre}`.substring(0, 100), value: `fijo*${e.ID}`, emoji: { name: "👁️" } })),
-                { label: "Mirar de reojo (de lado)", value: "lado", emoji: { name: "↪️" } },
-                { label: "Relajar la mirada", value: "neutral", emoji: { name: "😌" } },
+                ...(fijoEn ? [{ label: "Mirar de reojo", value: "lado", emoji: EMOJI_DIS.mirada, description: "Vuelve a la postura inicial (gratis)" }] : []),
+                ...enemigos.filter(e => String(e.ID) !== fijoEn)
+                    .map(e => ({ label: `Fijar la mirada en ${e.Nombre}`.substring(0, 100), value: `fijo*${e.ID}`, emoji: EMOJI_DIS.mirada })),
             ]
         } else if (tipo === "actuar") {
             titulo = "### Actuar\n-# Consume tu turno. Fija la mirada en alguien para ver sus acciones propias."
@@ -677,13 +745,13 @@ class CombatUI {
         } else if (tipo === "afinar") {
             titulo = "### Afinar\n-# Consume tu turno. Un intento por turno."
             placeholder = "¿A quién intentas afinar?"
-            opciones = enemigos.filter(e => e.dis?.clase === "A").map(e => ({ label: e.Nombre.substring(0, 100), value: String(e.ID), emoji: { name: "✨" } }))
+            opciones = enemigos.filter(e => e.dis?.clase === "A").map(e => ({ label: e.Nombre.substring(0, 100), value: String(e.ID), emoji: EMOJI_DIS.afinar }))
         } else if (tipo === "proteger") {
             titulo = "### Proteger\n-# Recibes los golpes dirigidos a la criatura. Solo puedes usar hechizos de un turno, Defender y Actuar a distancia."
             placeholder = "¿A quién proteges?"
             opciones = Dis.sesion.incapacitados(sesion)
                 .filter(i => !Dis.protegerMod.protectorDe(sesion, i.ID))
-                .map(i => ({ label: i.Nombre.substring(0, 100), value: String(i.ID), emoji: { name: "🛡️" } }))
+                .map(i => ({ label: i.Nombre.substring(0, 100), value: String(i.ID), emoji: EMOJI_DIS.proteger }))
         }
         if (!opciones.length) return "No hay opciones disponibles ahora mismo."
         return [{
@@ -1151,7 +1219,7 @@ class CombatUI {
             const huir = this.huirDisponible(sesion, actor)
             const salida = huir
                 ? {
-                    type: 2, style: 4, label: "Huir", emoji: { name: "💨" },
+                    type: 2, style: 4, label: "Huir", emoji: EMOJI_DIS.huir,
                     disabled: protegiendo,
                     custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["dis_huir", `${sesion.sessionId}`] })
                 }
@@ -1191,7 +1259,7 @@ class CombatUI {
                         },
                         // Mirar es gratis (1 cambio por turno): tras elegir, el panel sigue en Instinto
                         ...(Dis.activo(sesion) && actor.disCombate ? [{
-                            type: 2, style: 1, label: "Mirar", emoji: { name: "👁️" }, disabled: false,
+                            type: 2, style: 1, label: "Mirar", emoji: EMOJI_DIS.mirada, disabled: false,
                             custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["dis_mirar", `${sesion.sessionId}`] })
                         }] : []),
                         salida,
@@ -1200,7 +1268,7 @@ class CombatUI {
                 {
                     type: 1,
                     components: [{
-                        type: 2, style: 2, label: "Regresar", emoji: { name: "↩️" }, disabled: false,
+                        type: 2, style: 2, label: "Regresar", emoji: EMOJI_DIS.regresar, disabled: false,
                         custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["instinto_regresar", `${sesion.sessionId}`] })
                     }]
                 }
@@ -1210,7 +1278,7 @@ class CombatUI {
         // ── Panel principal: Instinto, Hechizos y (con Disonancia) Actuar, Afinar, Proteger
         const principales = [
             {
-                type: 2, style: 2, label: "Instinto", emoji: { name: "🐾" }, disabled: false,
+                type: 2, style: 2, label: "Instinto", emoji: EMOJI_DIS.instinto, disabled: false,
                 custom_id: crearCustomId({ action: "DuelAct", userId: actor.ownerId, characterId: actor.ID, extras: ["instinto", `${sesion.sessionId}`] })
             },
             {
@@ -1243,8 +1311,8 @@ class CombatUI {
         const salvados = criaturas.filter(c => c.dis.estado === "afinado" && c.dis.desprendido).map(c => c.Nombre)
         if (!afinados.length && !salvados.length) return componente
         const lineas = []
-        if (afinados.length) lineas.push(`-# ✨ **Afinado${afinados.length > 1 ? "s" : ""}:** ${afinados.join(", ")}`)
-        if (salvados.length) lineas.push(`-# 🛡️ **Salvado${salvados.length > 1 ? "s" : ""}:** ${salvados.join(", ")}`)
+        if (afinados.length) lineas.push(`-# ${emojiTexto(EMOJI_DIS.afinar)} **Afinado${afinados.length > 1 ? "s" : ""}:** ${afinados.join(", ")}`)
+        if (salvados.length) lineas.push(`-# ${emojiTexto(EMOJI_DIS.proteger)} **Salvado${salvados.length > 1 ? "s" : ""}:** ${salvados.join(", ")}`)
         const bloque = [{ type: 10, content: lineas.join("\n") }, { type: 14, divider: true, spacing: 1 }]
 
         // Justo después de la información del rival: antes del GIF final (o del pie, si no hay GIF)

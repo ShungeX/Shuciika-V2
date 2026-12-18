@@ -26,7 +26,13 @@ const VARIABLES_SISTEMA = [
     { name: '$apertura_abierta', type: 'boolean', etiqueta: 'La Campana ya sonó (instituto abierto)' },
     { name: '$ceremonia_pasada', type: 'boolean', etiqueta: 'Ya pasó la fecha de la ceremonia' },
     { name: '$ficha_t0', type: 'boolean', etiqueta: 'El personaje se registró en T0' },
+    { name: '$veces_completado', type: 'number', etiqueta: 'Veces que terminó este diálogo' },
+    { name: '$rol', type: 'rol', etiqueta: 'Rol de Discord' },
 ];
+// Tipo 'rol': el contexto trae la lista de IDs de rol del miembro y la condición
+// guarda un ID. «=» es «tiene el rol» y «!=» «no lo tiene»; nada más tiene sentido.
+const OPERADORES_ROL = ['=', '!='];
+const ID_ROL = /^\d{17,20}$/;
 const esVariableSistema = (nombre) => typeof nombre === 'string' && nombre.startsWith('$');
 const declaracionDe = (nombre, variables) =>
     (variables || []).find(v => v && v.name === nombre) || VARIABLES_SISTEMA.find(v => v.name === nombre) || null;
@@ -72,6 +78,13 @@ function valorDeVariable(nombre, context, variables) {
 
 function compararCondicion(cond, context, variables) {
     if (!cond || !cond.variable || !OPERADORES.includes(cond.operador)) return false;
+
+    if (declaracionDe(cond.variable, variables)?.type === 'rol') {
+        if (!OPERADORES_ROL.includes(cond.operador) || !ID_ROL.test(String(cond.valor ?? ''))) return false;
+        const roles = Array.isArray(context?.[cond.variable]) ? context[cond.variable].map(String) : [];
+        const tiene = roles.includes(String(cond.valor));
+        return cond.operador === '=' ? tiene : !tiene;
+    }
 
     const { tipo, valor: izq } = valorDeVariable(cond.variable, context, variables);
     const der = castear(cond.valor, tipo);
@@ -210,6 +223,8 @@ module.exports = {
     OPERADORES,
     OPERADORES_FECHA,
     VARIABLES_SISTEMA,
+    OPERADORES_ROL,
+    ID_ROL,
     esVariableSistema,
     OPERADORES_ORDEN,
     PROFUNDIDAD_MAX,

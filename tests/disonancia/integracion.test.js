@@ -277,3 +277,15 @@ test("Sala: no se puede huir (solo en exploración)", async () => {
     assert.equal(r.success, false)
     assert.equal(pj.defeated, false)
 })
+
+test("Menú Mirar: al inicio solo fijar (ya miras de reojo); tras fijar, «Mirar de reojo» va primero", () => {
+    const pj = jugador()
+    const a = criatura({ plantilla: "errante" }, { nombre: "Zorro" }), b = criatura({ plantilla: "errante" }, { nombre: "Lobo" })
+    const { s } = combate([pj], [a, b], { fase: "senal" })
+    const opciones = () => JSON.parse(JSON.stringify(CombatUI.buildDisMenu(s, pj, "mirar")))[0].components
+        .find(c => c.type === 1 && c.components[0].type === 3).components[0].options.map(o => o.label)
+    assert.deepEqual(opciones(), ["Fijar la mirada en Zorro", "Fijar la mirada en Lobo"])
+    Dis.cambiarMirada(s, pj, { postura: "fijo", objetivoId: a.ID })
+    assert.deepEqual(opciones(), ["Mirar de reojo", "Fijar la mirada en Lobo"])
+    assert.doesNotMatch(JSON.stringify(CombatUI.buildDisMenu(s, pj, "mirar")), /Relajar|neutral/)
+})

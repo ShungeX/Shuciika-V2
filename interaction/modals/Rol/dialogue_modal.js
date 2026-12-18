@@ -47,7 +47,7 @@ function leerCamposDelModal(interaction) {
 
 /**
  * Submit de los modals abiertos desde un botón de diálogo.
- * customId: dialogue_modal-{user_id}-{character_id}-{indice del botón}
+ * customId: dialogue_modal-{user_id}-{character_id}-{indice del botón}-{token del paso}
  *
  * Lo que escriba el usuario queda en el contexto bajo el customId de cada
  * campo, así que es utilizable como {campo_1} en los pasos siguientes.
@@ -70,7 +70,7 @@ module.exports = crearModal({
 
         // El paso se cierra aquí, no al abrir el modal: si el usuario lo
         // cancela, el diálogo sigue esperando su respuesta.
-        if (!marcarPasoResuelto(userId, userData)) {
+        if (componentData?.extras?.[1] !== userData.stepLockToken || !marcarPasoResuelto(userId, userData)) {
             return interaction.reply({ content: "Esta acción ya se procesó.", flags: ["Ephemeral"] });
         }
 

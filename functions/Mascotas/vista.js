@@ -9,6 +9,7 @@
 const { crearCustomId } = require("../../utils/constructores/customId")
 const config = require("../../config")
 const C = require("../../config/configPets")
+const entorno = require("../../config/entorno")
 const N = require("./nucleo")
 
 const texto = (content) => ({ type: 10, content })
@@ -21,7 +22,7 @@ const seccion = (contenido, accessory) => ({ type: 9, components: [texto(conteni
 const miniatura = (url) => ({ type: 11, media: { url }, description: null, spoiler: false })
 
 const idBoton = (userId, ...extras) => crearCustomId({ action: "mascotas", userId, characterId: "", extras })
-const emojiTexto = (e) => (!e ? "" : e.id ? `<:${e.name}:${e.id}>` : e.name)
+const emojiTexto = (e) => (!e ? "" : e.id ? `<${e.animated ? "a" : ""}:${e.name}:${e.id}>` : e.name)
 const nombreDe = (character) => character?.perfil?.Nombre || character?.Nombre || "tu personaje"
 const rarezaTexto = (rareza) => (C.RAREZAS[rareza] ? `${C.RAREZAS[rareza].etiqueta} ${C.RAREZAS[rareza].estrellas}` : (rareza || "Desconocida"))
 
@@ -32,24 +33,34 @@ function navegacion(userId, character, origen) {
     return [filaNavegacionPerfil(userId, character._id, "mascota")]
 }
 
-const pie = () => texto(`-# *Sistema de mascotas [v${config.versionPETS}]* | Actualizado: <t:${Math.floor(Date.now() / 1000)}:R>`)
+// AIBO = sistema de mascotas; la versión se edita en el dashboard (Configuración → Versión AIBO)
+const emojisApp = require("../../utils/emojisApp")
+/** Emoji del botón: el de la aplicación del bot con ese nombre (C.EMOJIS) o, si no lo tiene, el estándar. */
+const emojiBoton = (clave, estandar) => emojisApp.obtener(C.EMOJIS[clave]) || estandar
+const emojiAibo = () => emojisApp.texto(C.EMOJIS.aibo) || C.EMOJI_AIBO_ESTANDAR
+/** Pie de AIBO para todo el sistema de mascotas. `actualizado` solo en los paneles que se pueden refrescar. */
+const textoPie = ({ actualizado = false } = {}) =>
+    `-# ${emojiAibo()} AIBO | Versión: ${config.versionAIBO}` +
+    (actualizado ? ` | Actualizado: <t:${Math.floor(Date.now() / 1000)}:R>` : "")
+const pie = (opciones) => texto(textoPie(opciones))
 
 // ─── Barras ──────────────────────────────────────────────────────────────────
 
-/** Barra con los emojis del servidor para las necesidades de la mascota. */
-function barraMascota(pct) {
-    const total = 8
-    const llenas = Math.round((pct / 100) * total)
-    const inicio = pct > 1 ? "<:PI:1374224204253237258>" : "<:EI:1374227001950601266>"
-    const fin = pct >= 98 ? "<:PE:1374224322943647744>" : "<:EE:1374224348289699985>"
-    const medio = "<:PM:1374224241708240947>".repeat(llenas) + "<:EM:1374224400819294219>".repeat(total - llenas)
-    return `**\`${String(Math.round(pct)).padStart(3, " ")}%\`** | ${inicio}${medio}${fin}`
-}
-
-/** Barra de texto para los huevos. */
-function barraHuevo(pct, largo = 10) {
-    const llenas = Math.max(0, Math.min(largo, Math.round((pct / 100) * largo)))
-    return `${"▰".repeat(llenas)}${"▱".repeat(largo - llenas)} \`${String(Math.round(pct)).padStart(3, " ")}%\``
+/**
+ * Barra de emojis (necesidades de la mascota y cuidados del huevo): «` 80%` | ▕████░░▏».
+ * Cada bot usa su juego de emojis de aplicación (C.BARRAS.EMOJIS[navi|shuciika]).
+ * @param {number} pct - 0 a 100
+ * @param {string} [juego] - entorno cuyos emojis se usan (por defecto, el del bot que corre)
+ */
+function barra(pct, juego = entorno.nombre) {
+    const e = C.BARRAS.EMOJIS[juego] || C.BARRAS.EMOJIS.navi
+    const total = C.BARRAS.SEGMENTOS
+    const valor = Math.max(0, Math.min(100, Number(pct) || 0))
+    const llenas = Math.round((valor / 100) * total)
+    const inicio = valor > 1 ? e.llenoInicio : e.vacioInicio
+    const fin = valor >= 98 ? e.llenoFin : e.vacioFin
+    const medio = e.llenoMedio.repeat(llenas) + e.vacioMedio.repeat(total - llenas)
+    return `**\`${String(Math.round(valor)).padStart(3, " ")}%\`** | ${inicio}${medio}${fin}`
 }
 
 // ─── Panel de mascota ────────────────────────────────────────────────────────
@@ -64,33 +75,31 @@ function barraHuevo(pct, largo = 10) {
  * @param {boolean} p.puedeCuidar - false si mira el panel de otro personaje (solo lectura)
  * @param {string|null} [p.aviso]
  * @param {"p"|"e"} [p.origen]
+ * @param {string|null} [p.animacion] - URL del GIF que toca (functions/Mascotas/animaciones.js)
  */
-function panelMascota({ userId, character, pet, mascotas, huevos, puedeCuidar, aviso = null, origen = "p" }) {
+function panelMascota({ userId, character, pet, mascotas, huevos, puedeCuidar, aviso = null, origen = "p", animacion = null }) {
     const dormida = N.estaDormida(pet)
     const estados = N.estadosActivos(pet)
     const componentes = []
     if (aviso) componentes.push(texto(aviso), divisor())
 
-    componentes.push(
-        seccion(
-            `# **${pet.Nombre}** ${emojiTexto(pet.emoji)}\n` +
-            `-# *Nivel:* ${pet.lv ?? 1} [${pet.etapa}]\n` +
-            `-# *Experiencia:* ${pet.xp ?? 0}/${pet.xpRq ?? C.PROGRESION.XP_BASE_NIVEL}\n` +
-            `-# *Personalidad:* ${pet.personalidad || "Sin determinar"}\n` +
-            `-# *Especie:* ${pet.tipo || "Desconocida"} · ${rarezaTexto(pet.rareza)}`,
-            miniatura(pet.avatarURL || C.IMAGENES.MASCOTA)
-        ),
-        divisor()
-    )
+    const cabecera =
+        `# **${pet.Nombre}** ${emojiTexto(pet.emoji)}\n` +
+        `-# *Nivel:* ${pet.lv ?? 1} [${pet.etapa}]\n` +
+        `-# *Experiencia:* ${pet.xp ?? 0}/${pet.xpRq ?? C.PROGRESION.XP_BASE_NIVEL}\n` +
+        `-# *Personalidad:* ${pet.personalidad || "Sin determinar"}\n` +
+        `-# *Tipo:* ${pet.tipo || "Desconocido"} · ${rarezaTexto(pet.rareza)}`
+    // Diseño del sistema antiguo: la mascota (su GIF, o la imagen fija) va de miniatura junto al nombre
+    componentes.push(seccion(cabecera, miniatura(animacion || pet.avatarURL || C.IMAGENES.MASCOTA)), divisor())
 
     const NOMBRES = { hambre: "Hambre", higiene: "Higiene", felicidad: "Felicidad", energia: "Energía" }
     for (const [accion, cfg] of Object.entries(C.ACCIONES_MASCOTA)) {
         const esDormir = accion === "dormir"
         const etiqueta = esDormir && dormida ? "Despertar" : cfg.etiqueta
         componentes.push(seccion(
-            `${barraMascota(N.porcentajeDe(pet, cfg.stat))} ${NOMBRES[cfg.stat]}`,
+            `${barra(N.porcentajeDe(pet, cfg.stat))} ${NOMBRES[cfg.stat]}`,
             boton(etiqueta, idBoton(userId, "cuidar", pet._id, accion, origen), {
-                emoji: cfg.emoji,
+                emoji: emojiBoton(accion, cfg.emoji),
                 // Dormida solo se la puede despertar
                 disabled: !puedeCuidar || (dormida && !esDormir),
             })
@@ -130,14 +139,14 @@ function panelMascota({ userId, character, pet, mascotas, huevos, puedeCuidar, a
 
     if (puedeCuidar) {
         componentes.push(fila(
-            boton(`Huevos (${huevos.length})`, idBoton(userId, "huevos", origen), { emoji: { name: "🥚" } }),
+            boton(`Nido (${huevos.length})`, idBoton(userId, "huevos", origen), { emoji: { name: "🥚" } }),
             boton("Renombrar", idBoton(userId, "renombrar", pet._id, origen), { emoji: { name: "✏️" } }),
             boton("Actualizar", idBoton(userId, "ver", origen), { emoji: { name: "🔄" } }),
         ))
     } else {
         componentes.push(texto("-# *Solo su cuidador puede atenderla, y con este personaje activo.*"))
     }
-    componentes.push(divisor(), pie())
+    componentes.push(divisor(), pie({ actualizado: true }))
 
     return [{ type: 17, accent_color: 15703927, spoiler: false, components: componentes }, ...navegacion(userId, character, origen)]
 }
@@ -155,11 +164,11 @@ function panelSinMascotas({ userId, character, huevos, puedeCuidar, aviso = null
     ))
     if (puedeCuidar) {
         componentes.push(divisor(), fila(
-            boton(`Huevos (${huevos.length})`, idBoton(userId, "huevos", origen), { emoji: { name: "🥚" }, style: huevos.length ? 1 : 2 }),
+            boton(`Nido (${huevos.length})`, idBoton(userId, "huevos", origen), { emoji: { name: "🥚" }, style: huevos.length ? 1 : 2 }),
             boton("Actualizar", idBoton(userId, "ver", origen), { emoji: { name: "🔄" } }),
         ))
     }
-    componentes.push(divisor(), pie())
+    componentes.push(divisor(), pie({ actualizado: true }))
     return [{ type: 17, accent_color: 15703927, spoiler: false, components: componentes }, ...navegacion(userId, character, origen)]
 }
 
@@ -191,7 +200,8 @@ function bloqueHuevo({ userId, doc, origen, ahora, tieneIncubadora, incubadoraOc
     const lineas = [
         `### ${nombre} · 🤲 A tu cuidado`,
         `-# Eclosiona <t:${eclosion}:R> (<t:${eclosion}:f>)`,
-        `-# **Estado:** ${barraHuevo(estado)} · se rompe al ${C.HUEVO.ESTADO_ROTURA}%`,
+        `**Estado:** ${barra(estado)}`,
+        `-# Se rompe si baja al ${C.HUEVO.ESTADO_ROTURA}%`,
         `-# **Cuidados de hoy:** ${C.HUEVO.MAX_INTERACCIONES_DIA - restantes}/${C.HUEVO.MAX_INTERACCIONES_DIA}` +
         (h.reducidoMs ? ` · **Sobrecuidado:** −${N.formatoDuracion(h.reducidoMs)}` : ""),
     ]
@@ -204,8 +214,10 @@ function bloqueHuevo({ userId, doc, origen, ahora, tieneIncubadora, incubadoraOc
         // Con la barra llena el cuidado es sobrecuidado: acorta la eclosión mientras quede margen
         const sinEfecto = llena && N.reduccionDisponible(h) <= 0
         componentes.push(seccion(
-            `${cfg.emoji} ${barraHuevo(barras[clave])} ${clave === "carino" ? "Cariño" : clave[0].toUpperCase() + clave.slice(1)}${llena ? " ✨" : ""}`,
-            boton(llena ? `${cfg.etiqueta} ✨` : cfg.etiqueta, idBoton(userId, "huevo", doc._id, clave, origen), {
+            `${barra(barras[clave])} ${cfg.emoji} ${clave === "carino" ? "Cariño" : clave[0].toUpperCase() + clave.slice(1)}`,
+            // Barra llena: el botón en verde indica que el cuidado extra adelanta el nacimiento
+            boton(cfg.etiqueta, idBoton(userId, "huevo", doc._id, clave, origen), {
+                emoji: emojiBoton(`huevo_${clave}`, { name: cfg.emoji }),
                 style: llena ? 3 : 2,
                 disabled: restantes <= 0 || sinEfecto || !tieneAlma,
             })
@@ -225,19 +237,24 @@ function bloqueHuevo({ userId, doc, origen, ahora, tieneIncubadora, incubadoraOc
  * @param {number} p.maxEnergia
  * @param {boolean} p.tieneIncubadora
  */
-function panelHuevos({ userId, character, huevos, energia, maxEnergia, tieneIncubadora, aviso = null, origen = "p", ahora = Date.now() }) {
+function panelHuevos({ userId, character, huevos, energia, maxEnergia, tieneIncubadora, aviso = null, origen = "p", ahora = Date.now(), azar = Math.random }) {
     const tieneAlma = energia !== null
     const incubadoraOcupada = huevos.some(h => h.huevo.incubadora)
     const componentes = []
     if (aviso) componentes.push(texto(aviso), divisor())
 
-    componentes.push(texto(
-        `# 🥚 Huevos de ${nombreDe(character)}\n` +
+    const titulo = (
+        `# 🥚 Nido de ${nombreDe(character)}\n` +
         (tieneAlma
             ? `-# **Energía:** \`${energia}/${maxEnergia}⚡\` · cada cuidado cuesta \`${C.HUEVO.COSTO_ENERGIA}⚡\``
             : "-# Tu personaje aún no despierta su alma: sin energía solo puede criar huevos en una incubadora.") +
         `\n-# **Incubadora:** ${!tieneIncubadora ? "no tienes" : incubadoraOcupada ? "ocupada" : "libre"}`
-    ))
+    )
+    // Mientras hay huevos incubándose el título lleva una miniatura al azar
+    const imagenes = C.IMAGENES.NIDO || []
+    componentes.push(huevos.length && imagenes.length
+        ? seccion(titulo, miniatura(imagenes[Math.floor(azar() * imagenes.length)]))
+        : texto(titulo))
 
     if (!huevos.length) {
         componentes.push(divisor(), texto(
@@ -250,13 +267,13 @@ function panelHuevos({ userId, character, huevos, energia, maxEnergia, tieneIncu
 
     if (huevos.some(h => !h.huevo.incubadora)) {
         componentes.push(texto(
-            `-# Limpia, acaricia y calienta el huevo para que no baje su estado. Con una barra llena (✨) el cuidado extra acorta un poco la eclosión.`
+            `-# Limpia, acaricia y calienta el huevo para que no baje su estado. Si el botón está en verde, la barra ya está llena: cuidarlo de más adelanta un poco el nacimiento.`
         ))
     }
     componentes.push(divisor(), fila(
         boton("Mascotas", idBoton(userId, "ver", origen), { emoji: { name: "🐾" } }),
         boton("Actualizar", idBoton(userId, "huevos", origen), { emoji: { name: "🔄" } }),
-    ))
+    ), divisor(), pie({ actualizado: true }))
 
     return [{ type: 17, accent_color: 16771770, spoiler: false, components: componentes }, ...navegacion(userId, character, origen)]
 }
@@ -266,44 +283,86 @@ function panelHuevos({ userId, character, huevos, energia, maxEnergia, tieneIncu
  * @param {Object} p
  * @param {Object} p.def - definición del objeto huevo
  * @param {{ manual: { ok: boolean, motivo?: string }, incubadora: { ok: boolean, motivo?: string } }} p.opciones
+ * @param {string|null} [p.especieId] - huevo administrador: especie elegida en el selector
  */
-function panelNuevoHuevo({ userId, def, opciones }) {
+function panelNuevoHuevo({ userId, def, opciones, especieId = null }) {
     const horas = N.horasEclosion(def)
     const duracion = N.formatoDuracion(horas * N.HORA)
     const duracionIncubadora = N.formatoDuracion(horas * N.HORA * C.HUEVO.INCUBADORA_MULTIPLICADOR)
     const region = `[${def.Region}]`   // los corchetes protegen el guion de la región en el customId
-    const motivos = [opciones.manual, opciones.incubadora]
-        .filter(o => !o.ok)
-        .map(o => MENSAJES[o.motivo])
-        .filter(Boolean)
 
-    const cabecera = `### 🥚 ${def.Nombre}\n-# ${def.Descripcion || "¿Qué criatura nacerá?"}`
+    // Huevo administrador: primero se elige la especie; sin ella no se puede empezar
+    const admin = N.esHuevoAdmin(def)
+    const especie = admin ? C.ESPECIES[especieId] || null : null
+    const extraEspecie = especie ? [especie.id] : []
+    const bloquear = admin && !especie
+    const selectorEspecie = admin ? [
+        texto(especie
+            ? `**Nacerá:** ${especie.tipo} ${emojiTexto(especie.emoji)} · ${rarezaTexto(especie.rareza)}`
+            : "**Huevo administrador:** elige qué mascota nacerá.\n-# 🎞️ = ya tiene animaciones."),
+        fila({
+            type: 3,
+            custom_id: crearCustomId({ action: "pets", userId, characterId: "", extras: ["especie", region, def.ID] }),
+            placeholder: "Elige la especie",
+            min_values: 1,
+            max_values: 1,
+            options: Object.values(C.ESPECIES).slice(0, 25).map(e => ({
+                label: `${e.tipo}${e.animaciones ? " 🎞️" : ""}`.slice(0, 100),
+                description: rarezaTexto(e.rareza).slice(0, 100),
+                value: e.id,
+                default: e.id === especie?.id,
+                ...(e.emoji?.name ? { emoji: e.emoji.id ? { name: e.emoji.name, id: e.emoji.id } : { name: e.emoji.name } } : {}),
+            })),
+        }),
+        divisor(),
+    ] : []
+
+    // Por qué no se puede criar a mano (la incubadora tiene su propia línea)
+    const motivoManual = !opciones.manual.ok && MENSAJES[opciones.manual.motivo] ? `\n-# ${MENSAJES[opciones.manual.motivo]}` : ""
+    const n = Number(opciones.incubadoras) || 0
+    const lineaIncubadora = "-# " + (opciones.incubadora.motivo === "limite_mascotas" ? MENSAJES.limite_mascotas
+        : !n ? "No tienes incubadora"
+            : `Tienes ${n} ${n === 1 ? "incubadora" : "incubadoras"} en tu inventario` +
+            (opciones.incubadora.motivo === "incubadora_ocupada" ? " · ocupada con otro huevo" : ""))
+
     return [{
         type: 17,
-        accent_color: 16771770,
+        accent_color: null,
+        spoiler: false,
         components: [
-            def.imagenURL ? seccion(cabecera, miniatura(def.imagenURL)) : texto(cabecera),
+            {
+                type: 9,
+                accessory: miniatura(C.IMAGENES.PREPARANDO),
+                components: [texto("# Preparando Cuidado..."), texto(`-# Huevo Seleccionado: \`${def.Nombre}\``)],
+            },
             divisor(),
-            texto(
-                "**¿Cómo quieres criarlo?**\n" +
-                `- 🤲 **Cuidarlo tú** · nace en ~${duracion}\n` +
-                `-# Hay que limpiarlo, acariciarlo y calentarlo: cada cuidado cuesta \`${C.HUEVO.COSTO_ENERGIA}⚡\` (máx. ${C.HUEVO.MAX_INTERACCIONES_DIA} al día). ` +
-                `Si su estado baja al ${C.HUEVO.ESTADO_ROTURA}% se rompe. Cuidarlo de más acorta un poco la espera.\n` +
-                `- 🏠 **Incubadora** · nace en ~${duracionIncubadora}\n` +
-                "-# Lo cuida por ti: no hace falta hacer nada, pero tarda más."
+            ...selectorEspecie,
+            texto("## Selecciona tu crianza"),
+            seccion(
+                `- **Cuidarlo tú**\n-# Tiempo de eclosión: ${duracion}\n` +
+                `-# Límpialo, acarícialo y caliéntalo (\`${C.HUEVO.COSTO_ENERGIA}⚡\` cada vez, máx. ${C.HUEVO.MAX_INTERACCIONES_DIA} al día). ` +
+                `Si su estado baja al ${C.HUEVO.ESTADO_ROTURA}% se rompe; cuidarlo de más acorta la espera.${motivoManual}`,
+                boton("Cuidarlo yo", idBoton(userId, "nuevo", region, def.ID, "manual", ...extraEspecie), { emoji: { name: "🤲" }, disabled: bloquear || !opciones.manual.ok }),
             ),
-            fila(
-                boton("Cuidarlo yo", idBoton(userId, "nuevo", region, def.ID, "manual"), { emoji: { name: "🤲" }, style: 1, disabled: !opciones.manual.ok }),
-                boton("Usar incubadora", idBoton(userId, "nuevo", region, def.ID, "incubadora"), { emoji: { name: "🏠" }, disabled: !opciones.incubadora.ok }),
-            ),
-            ...(motivos.length ? [texto([...new Set(motivos)].map(m => `-# ${m}`).join("\n"))] : []),
+            {
+                type: 9,
+                accessory: boton("Usar incubadora", idBoton(userId, "nuevo", region, def.ID, "incubadora", ...extraEspecie), { emoji: { name: "🏠" }, disabled: bloquear || !opciones.incubadora.ok }),
+                components: [
+                    texto(`- **Meter en incubadora**\n-# Tiempo de eclosión: ${duracionIncubadora}\n` +
+                        `-# Lo cuida por ti: sin energía ni riesgo de romperse, pero tarda un ${Math.round((C.HUEVO.INCUBADORA_MULTIPLICADOR - 1) * 100)}% más.`),
+                    texto(lineaIncubadora),
+                ],
+            },
+            divisor(),
+            pie(),
         ],
     }]
 }
 
 // ─── Avisos ──────────────────────────────────────────────────────────────────
 
-function tarjeta({ titulo, cuerpo, imagen, gif = C.IMAGENES.CAMBIO }) {
+function tarjeta({ titulo, cuerpo, imagen, gif, extra = [] }) {
+    gif = gif || C.IMAGENES.CAMBIO
     return [{
         type: 17,
         accent_color: null,
@@ -312,12 +371,15 @@ function tarjeta({ titulo, cuerpo, imagen, gif = C.IMAGENES.CAMBIO }) {
             seccion(`# ${titulo}\n${cuerpo}`, miniatura(imagen || C.IMAGENES.MASCOTA)),
             divisor(),
             { type: 12, items: [{ media: { url: gif }, description: null, spoiler: false }] },
+            divisor(),
+            ...extra,
+            pie(),
         ],
     }]
 }
 
 /** Mensaje de subida de nivel o de etapa. */
-function mensajeCambio({ pet, subioNivel, subioEtapa }) {
+function mensajeCambio({ pet, subioNivel, subioEtapa, animacion = null }) {
     const partes = []
     if (subioNivel) partes.push(`ha subido al nivel **${pet.lv}**`)
     if (subioEtapa) partes.push(`ha trascendido de su antigua forma y ha entrado en la etapa de **${pet.etapa}**`)
@@ -330,20 +392,37 @@ function mensajeCambio({ pet, subioNivel, subioEtapa }) {
                 ? "-# *Sigan caminando juntos, pues aún quedan muchos secretos por descubrir...*"
                 : "-# *Los sabios dicen que el crecimiento es una danza entre el tiempo, el alma y el amor.*"),
         imagen: pet.avatarURL,
+        gif: animacion,
     })
 }
 
 /** Mensaje de nacimiento de una mascota. */
-function mensajeNacimiento(pet) {
+/**
+ * Tarjeta de nacimiento. Con `userId` lleva el botón para ponerle nombre (se ofrece una sola vez: la
+ * tarjeta solo sale al nacer; si se cierra sin nombrarla, se cambia luego con «Renombrar»).
+ * @param {Object} [o]
+ * @param {string} [o.userId] - dueño: muestra el botón de nombre
+ * @param {boolean} [o.nombrado] - ya le puso nombre desde esta tarjeta
+ */
+function mensajeNacimiento(pet, animacion = null, { userId = null, nombrado = false } = {}) {
     const huevo = pet.nacimiento?.huevo?.Nombre || "huevo"
-    return tarjeta({
-        titulo: "¡El cascarón se ha roto!",
-        cuerpo:
-            `De tu **${huevo}** ha nacido **${pet.tipo}** ${emojiTexto(pet.emoji)}\n` +
-            `-# *Rareza:* ${rarezaTexto(pet.rareza)}\n` +
-            "-# *Te mira por primera vez. A partir de hoy, su mundo eres tú.*",
-        imagen: pet.avatarURL,
-    })
+    const lineas = [
+        `De tu **${huevo}** ha nacido **${pet.tipo}** ${emojiTexto(pet.emoji)}`,
+        ...(nombrado ? [`A partir de hoy se llama **${pet.Nombre}**.`] : []),
+        `-# *Rareza:* ${rarezaTexto(pet.rareza)}`,
+        "-# *Te mira por primera vez. A partir de hoy, su mundo eres tú.*",
+    ]
+    if (pet.nacimiento?.paquete) lineas.push("", "`[📦]` La **AIBO** te envió un paquete de cuidados para tu primera mascota. Recógelo en `/rol buzon`.")
+
+    const extra = []
+    if (userId && !nombrado) {
+        extra.push(
+            texto("### ¿Cómo se va a llamar?\n-# Si cierras este mensaje sin elegir, podrás nombrarlo después con **Renombrar** en su panel."),
+            fila(boton("Ponerle nombre", idBoton(userId, "bautizar", pet._id), { style: 1, emoji: { name: "✏️" } })),
+            divisor(),
+        )
+    }
+    return tarjeta({ titulo: "¡El cascarón se ha roto!", cuerpo: lineas.join("\n"), imagen: pet.avatarURL, gif: animacion, extra })
 }
 
 const MENSAJES = {
@@ -354,6 +433,7 @@ const MENSAJES = {
     dormida: "Shh... está durmiendo. Despiértala primero (｡-ω-)zzz",
     nombre_invalido: "Ese nombre no es válido: usa al menos 2 letras, sin símbolos raros (╥﹏╥)",
     no_es_huevo: "Ese objeto no es un huevo (´･ω･`)?",
+    especie_invalida: "Elige primero qué especie nacerá del huevo administrador.",
     sin_huevo: "Ya no tienes ese huevo en tu inventario (╥﹏╥)",
     sin_alma: "Tu personaje necesita despertar su alma para tener energía con la que cuidar un huevo. Mientras tanto, usa una incubadora.",
     sin_incubadora: "No tienes una incubadora en tu inventario.",
@@ -368,8 +448,12 @@ const MENSAJES = {
     error: "Ha ocurrido un error con tu mascota (╥﹏╥) Inténtalo de nuevo.",
 }
 
-/** Texto para el jugador de un resultado fallido del servicio. */
+/** Texto para el jugador de un resultado fallido del servicio, con el pie de AIBO. */
 function mensajeDe(r) {
+    return `${textoMensaje(r)}\n${textoPie()}`
+}
+
+function textoMensaje(r) {
     if (r.motivo === "sin_objeto") {
         const nombre = r.objeto?.Nombre ? `**${r.objeto.Nombre}**` : `**${r.cfg?.nombre || "ese objeto"}**`
         return r.cfg?.consume === false
@@ -382,5 +466,5 @@ function mensajeDe(r) {
 
 module.exports = {
     panelMascota, panelSinMascotas, panelHuevos, panelNuevoHuevo,
-    mensajeCambio, mensajeNacimiento, mensajeDe, barraMascota, barraHuevo, rarezaTexto,
+    mensajeCambio, mensajeNacimiento, mensajeDe, barra, rarezaTexto, emojiTexto,
 }

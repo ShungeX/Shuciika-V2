@@ -1,7 +1,7 @@
 // Casos de prueba de mascotas y crianza de huevos (functions/Mascotas).
 const test = require("node:test")
 const assert = require("node:assert/strict")
-const { servicio, tabla, reloj, consumidos, limpiar, personaje, alma, HUEVO, HUEVO_RAPIDO } = require("./_entorno")
+const { servicio, tabla, reloj, consumidos, paquetes, limpiar, personaje, alma, HUEVO, HUEVO_RAPIDO } = require("./_entorno")
 
 const N = require("../../functions/Mascotas/nucleo")
 const vista = require("../../functions/Mascotas/vista")
@@ -387,4 +387,259 @@ test("23 · Los huevos y la incubadora se usan desde el inventario; el alimento 
     assert.equal(tipoDeUso({ ID: 900, Region: "TOB-01" }), "huevo")
     assert.equal(tipoDeUso({ ID: 52, Region: "TOB-01" }), "incubadora")
     assert.equal(tipoDeUso({ ID: 483, Region: "SKY-02" }), null)
+})
+
+// ─── Animaciones ─────────────────────────────────────────────────────────────
+
+test("24 · La animación sale de la acción recién hecha o, si no, del estado más importante", () => {
+    assert.equal(N.animacionDe(mascota()), "normal")
+    assert.equal(N.animacionDe(mascota(), "alimentar"), "comiendo")
+    assert.equal(N.animacionDe(mascota(), "limpiar"), "bano")
+    assert.equal(N.animacionDe(mascota(), "jugar"), "alegre")
+    assert.equal(N.animacionDe(mascota(), "dormir"), "durmiendo")
+    assert.equal(N.animacionDe(mascota(), "despertar"), "caminando")
+    assert.equal(N.animacionDe(mascota({ penalizaciones: { dormido: { desde: 1 } } })), "durmiendo")
+    assert.equal(N.animacionDe(mascota({ penalizaciones: { enfermo: { desde: 1 } }, higiene: 0 })), "enferma")
+    assert.equal(N.animacionDe(mascota({ higiene: 60 })), "sucia")                     // 20%
+    assert.equal(N.animacionDe(mascota({ penalizaciones: { deprimido: { desde: 1 } }, felicidad: 10 })), "triste")
+    assert.equal(N.animacionDe(mascota({ felicidad: 150 })), "normal")
+})
+
+test("25 · Los GIF se reconocen por su nombre en la carpeta de la especie", async () => {
+    const animaciones = require("../../functions/Mascotas/animaciones")
+    const { GIF } = require("./_entorno")
+    assert.equal(animaciones.claveDeArchivo("01-Normal_ujkfiu"), "normal")
+    assert.equal(animaciones.claveDeArchivo("Rol/Mascotas/x/08-Baño"), "bano")
+    const kitsune = mascota({ especieId: "KITSB01", tipo: "Kitsune de Bayas" })
+    assert.equal(await animaciones.deMascota(kitsune, "alimentar"), GIF("03-Comiendo_cc3"))
+    assert.equal(await animaciones.deMascota(mascota({ tipo: "Kitsune de Bayas" })), GIF("01-Normal_aa1"))   // mascota antigua: por tipo
+    assert.equal(await animaciones.deMascota(mascota({ especieId: "SLIMC02" })), null)                       // especie sin GIF
+})
+
+test("26 · La mascota va de miniatura junto al nombre: su GIF o, sin él, la imagen fija", async () => {
+    const pj = personaje(52)
+    const miniaturas = (componentes) => { const m = []; recorrer(componentes, (c) => { if (c.type === 12) assert.fail("sin galería"); if (c.type === 11) m.push(c.media.url) }); return m }
+
+    tabla("Mascotas").set("m1", mascota({ especieId: "KITSB01", tipo: "Kitsune de Bayas" }))
+    const con = await pantallas.mascotas({ userId: "u", character: pj, puedeCuidar: true, origen: "e", momento: "jugar" })
+    assert.deepEqual(miniaturas(con.components), [require("./_entorno").GIF("02-Alegre_bb2")])
+
+    tabla("Mascotas").set("m1", mascota({ especieId: "SLIMC02" }))
+    const sin = await pantallas.mascotas({ userId: "u", character: pj, puedeCuidar: true, origen: "e" })
+    assert.deepEqual(miniaturas(sin.components), [C.IMAGENES.MASCOTA])
+})
+
+// ─── Huevo administrador ─────────────────────────────────────────────────────
+
+test("27 · El huevo administrador pide elegir especie y nace exactamente esa", async () => {
+    const { HUEVO_ADMIN } = require("./_entorno")
+    const pj = personaje(52, [HUEVO_ADMIN])
+    const soul = alma(52)
+
+    // Panel: selector con todas las especies; sin elegir, los botones están bloqueados
+    const panel = await pantallas.nuevoHuevo({ userId: "u", character: pj, soul, def: HUEVO_ADMIN })
+    const selectores = [], botones = []
+    recorrer(panel.components, (c) => { if (c.type === 3) selectores.push(c); if (c.type === 2) botones.push(c) })
+    assert.equal(selectores.length, 1)
+    assert.equal(selectores[0].options.length, Object.keys(C.ESPECIES).length)
+    assert.deepEqual(splitCustomId(selectores[0].custom_id).slice(3), ["especie", "TOB-01", "1048"])
+    assert.ok(botones.every(b => b.disabled))
+
+    const elegido = await pantallas.nuevoHuevo({ userId: "u", character: pj, soul, def: HUEVO_ADMIN, especieId: "KITSB01" })
+    const ids = []
+    recorrer(elegido.components, (c) => { if (c.type === 2) ids.push(c) })
+    assert.equal(ids[0].disabled, false)          // «Cuidarlo yo» (la incubadora sigue bloqueada: no la tiene)
+    ids.splice(0, ids.length, ...ids.map(b => b.custom_id))
+    assert.deepEqual(splitCustomId(ids[0]).slice(3), ["nuevo", "TOB-01", "1048", "manual", "KITSB01"])
+
+    // Sin especie no se consume; con especie nace esa aunque el azar diga otra cosa
+    assert.equal((await servicio.empezarHuevo({ character: pj, soul, region: "TOB-01", id: 1048, incubadora: false })).motivo, "especie_invalida")
+    assert.equal(consumidos.length, 0)
+    const r = await servicio.empezarHuevo({ character: pj, soul, region: "TOB-01", id: 1048, incubadora: false, especieId: "KITSB01" })
+    assert.equal(r.ok, true)
+    assert.equal(r.huevo.huevo.especie, "KITSB01")
+    reloj.ahora += 2 * N.HORA
+    const { mascotas } = await servicio.leer(52, { reconocer: true })
+    assert.equal(mascotas[0].especieId, "KITSB01")
+
+    // Un huevo normal ignora la especie que le pasen
+    const normal = await servicio.empezarHuevo({ character: personaje(53, [HUEVO]), soul: alma(53), region: "TOB-01", id: 336, incubadora: false, especieId: "ALEBJ02" })
+    assert.equal(normal.huevo.huevo.especie, undefined)
+})
+
+test("28 · Pre-incubación: el tiempo sale del objeto en la base de datos (no del catálogo en memoria) y cuenta incubadoras", async () => {
+    const { HUEVO_ADMIN } = require("./_entorno")
+    const textoDe = (componentes) => { const t = []; recorrer(componentes, (c) => { if (c.type === 10) t.push(c.content) }); return t.join("\n") }
+    const original = servicio.deps.definicionActual
+    // El catálogo en memoria dice 1 h, pero en la base de datos ya se cambió a 8 h
+    servicio.deps.definicionActual = async () => ({ ...HUEVO_ADMIN, eclosion_horas: 8 })
+    try {
+        const sin = await pantallas.nuevoHuevo({ userId: "u", character: personaje(52, [HUEVO_ADMIN]), soul: alma(52), def: HUEVO_ADMIN, especieId: "KITSB01" })
+        const t = textoDe(sin.components)
+        assert.match(t, /Preparando Cuidado/)
+        assert.match(t, /Huevo Seleccionado: `Huevo administrador`/)
+        assert.match(t, /Cuidarlo tú\*\*\n-# Tiempo de eclosión: 8 h/)
+        assert.match(t, /Meter en incubadora\*\*\n-# Tiempo de eclosión: 10 h/)        // ×1.25
+        assert.match(t, /No tienes incubadora/)
+
+        const con = await pantallas.nuevoHuevo({
+            userId: "u", character: personaje(52, [HUEVO_ADMIN, { ID: 52, Region: "TOB-01", Cantidad: 2 }]), soul: alma(52), def: HUEVO_ADMIN, especieId: "KITSB01",
+        })
+        assert.match(textoDe(con.components), /Tienes 2 incubadoras en tu inventario/)
+    } finally {
+        servicio.deps.definicionActual = original
+    }
+})
+
+test("29 · Todos los mensajes del sistema de mascotas llevan el pie de AIBO", async () => {
+    const pj = personaje(52, [HUEVO])
+    const soul = alma(52)
+    const textos = (componentes) => { const t = []; recorrer(componentes, (c) => { if (c.type === 10) t.push(c.content) }); return t.join("\n") }
+    const pieRe = /-# (<a:patitaGato:\d+>|🐾) AIBO \| Versión: \S+/
+
+    const sinMascotas = await pantallas.mascotas({ userId: "u", character: pj, puedeCuidar: true, origen: "e" })
+    const nido = await pantallas.huevos({ userId: "u", character: pj, soul, origen: "e" })
+    const nuevo = await pantallas.nuevoHuevo({ userId: "u", character: pj, soul, def: HUEVO })
+    tabla("Mascotas").set("m1", mascota())
+    const panel = await pantallas.mascotas({ userId: "u", character: pj, puedeCuidar: true, origen: "e" })
+    const pet = mascota({ nacimiento: { huevo: { Nombre: "Huevo" } }, lv: 2 })
+
+    for (const [nombre, comps] of Object.entries({
+        sinMascotas: sinMascotas.components, nido: nido.components, nuevo: nuevo.components, panel: panel.components,
+        nacimiento: vista.mensajeNacimiento(pet), cambio: vista.mensajeCambio({ pet, subioNivel: true }),
+    })) assert.match(textos(comps), pieRe, nombre)
+    assert.match(textos(nido.components), /Actualizado/)
+    assert.match(vista.mensajeDe({ motivo: "lleno" }), pieRe)
+})
+
+test("30 · El título del Nido lleva una miniatura al azar solo mientras hay huevos incubándose", async () => {
+    const pj = personaje(52, [HUEVO])
+    const soul = alma(52)
+    const miniaturas = (componentes) => { const m = []; recorrer(componentes, (c) => { if (c.type === 11) m.push(c.media.url) }); return m }
+
+    const vacio = await pantallas.huevos({ userId: "u", character: pj, soul, origen: "e" })
+    assert.deepEqual(miniaturas(vacio.components), [])
+
+    await servicio.empezarHuevo({ character: pj, soul, region: "TOB-01", id: 336, incubadora: false })
+    const conHuevo = await pantallas.huevos({ userId: "u", character: pj, soul, origen: "e" })
+    const [url] = miniaturas(conHuevo.components)
+    assert.ok(C.IMAGENES.NIDO.includes(url), url)
+
+    // Cada imagen puede salir según el azar
+    const elegidas = [0, 0.5, 0.99].map(azar => miniaturas(vista.panelHuevos({
+        userId: "u", character: pj, huevos: [{ _id: "h", huevo: huevoNuevo() }], energia: 10, maxEnergia: 140, tieneIncubadora: false, azar: () => azar,
+    }))[0])
+    assert.deepEqual(elegidas, C.IMAGENES.NIDO)
+})
+
+test("31 · Las barras usan los emojis del bot que corre (Navi o Shuciika) y sirven para mascota y huevo", async () => {
+    const navi = vista.barra(50, "navi")
+    assert.equal(navi, "**` 50%`** | <:PI:1374224204253237258>" + "<:PM:1374224241708240947>".repeat(4) + "<:EM:1374224400819294219>".repeat(4) + "<:EE:1374224348289699985>")
+    const shuciika = vista.barra(100, "shuciika")
+    assert.equal(shuciika, "**`100%`** | <:InicioPurple:1374206555771244636>" + "<:MiddlePurple:1374206607617163364>".repeat(8) + "<:gacePurple:1374206654014292118>")
+    assert.equal(vista.barra(0, "shuciika"), "**`  0%`** | <:EmptyInicio:1374206724294049892>" + "<:MiddleInicio:1374206760973373601>".repeat(8) + "<:gaceFinal:1374206791793246349>")
+
+    // El Nido usa las mismas barras en los cuidados del huevo
+    const pj = personaje(52, [HUEVO])
+    const soul = alma(52)
+    await servicio.empezarHuevo({ character: pj, soul, region: "TOB-01", id: 336, incubadora: false })
+    const nido = await pantallas.huevos({ userId: "u", character: pj, soul, origen: "e" })
+    const t = []; recorrer(nido.components, (c) => { if (c.type === 10) t.push(c.content) })
+    const juego = C.BARRAS.EMOJIS[require("../../config/entorno").nombre]
+    assert.equal(t.filter(x => x.includes(juego.llenoInicio) || x.includes(juego.vacioInicio)).length, 4)   // estado total + 3 cuidados
+    assert.ok(!t.join("").includes("▰"))
+})
+
+test("32 · Los botones usan los emojis de la aplicación por nombre; si el bot no los tiene, los estándar", () => {
+    const emojisApp = require("../../utils/emojisApp")
+    const emojis = () => {
+        const panel = vista.panelMascota({ userId: "u", character: personaje(52), pet: mascota(), mascotas: [mascota()], huevos: [], puedeCuidar: true, origen: "e" })
+        const nido = vista.panelHuevos({ userId: "u", character: personaje(52), huevos: [{ _id: "h", huevo: huevoNuevo() }], energia: 10, maxEnergia: 140, tieneIncubadora: false })
+        const e = [], pies = []
+        recorrer([...panel, ...nido], (c) => {
+            if (c.type === 2 && /-(cuidar|huevo)-/.test(c.custom_id || "")) e.push(c.emoji?.id ? `${c.emoji.name}:${c.emoji.id}${c.emoji.animated ? "*" : ""}` : c.emoji?.name)
+            if (c.type === 10 && c.content.includes("AIBO")) pies.push(c.content.split(" AIBO")[0])
+        })
+        return { e, pies: [...new Set(pies)] }
+    }
+    try {
+        // Cada bot tiene sus IDs: el mismo nombre se resuelve al emoji del bot que corre
+        emojisApp.usar({ cupcake: { id: 1 }, MimmySwim: { id: 2, animated: true }, butterflies: { id: 3, animated: true }, eepy_cat: { id: 4 }, patitaGato: { id: 5, animated: true } })
+        const con = emojis()
+        assert.deepEqual(con.e, ["cupcake:1", "MimmySwim:2*", "butterflies:3*", "eepy_cat:4", "MimmySwim:2*", "butterflies:3*", "🔥"])
+        assert.deepEqual(con.pies, ["-# <a:patitaGato:5>"])
+
+        emojisApp.usar({})
+        const sin = emojis()
+        assert.deepEqual(sin.e, ["🧁", "🫧", "🦋", "💤", "🫧", "🤍", "🔥"])
+        assert.deepEqual(sin.pies, ["-# 🐾"])
+    } finally {
+        emojisApp.usar({})
+    }
+})
+
+test("33 · Al nacer se ofrece ponerle nombre una vez; con nombre, la tarjeta lo muestra y ya no lo pide", async () => {
+    const pj = personaje(52, [HUEVO, { ID: 52, Region: "TOB-01" }])
+    const { huevo } = await servicio.empezarHuevo({ character: pj, soul: alma(52), region: "TOB-01", id: 336, incubadora: true })
+    reloj.ahora += 91 * N.HORA
+    const { anuncios } = await pantallas.mascotas({ userId: "u52", character: pj, puedeCuidar: true })
+    assert.equal(anuncios.length, 1)
+    const ids = []
+    recorrer(anuncios[0], (c) => { if (c.type === 2) ids.push(c.custom_id) })
+    assert.deepEqual(ids, [`mascotas-u52--bautizar-${huevo._id}`])
+
+    const r = await servicio.renombrar({ character: pj, petId: huevo._id, nombre: "Bayita" })
+    const tarjeta = await pantallas.nacimiento(r.pet, { nombrado: true })
+    const textos = []
+    let botones = 0
+    recorrer(tarjeta, (c) => { if (c.type === 10) textos.push(c.content); if (c.type === 2) botones++ })
+    assert.ok(textos.join("\n").includes("se llama **Bayita**"))
+    assert.equal(botones, 0)
+    // Ya vista: no se vuelve a anunciar
+    assert.equal((await pantallas.mascotas({ userId: "u52", character: pj, puedeCuidar: true })).anuncios.length, 0)
+})
+
+test("34 · La AIBO manda el paquete de cuidados solo con la primera mascota del personaje", async () => {
+    const pj = personaje(52, [HUEVO, HUEVO_RAPIDO, { ID: 52, Region: "TOB-01" }])
+    const a = await servicio.empezarHuevo({ character: pj, soul: alma(52), region: "TOB-01", id: 336, incubadora: true })
+    reloj.ahora += 91 * N.HORA
+    const primera = await pantallas.mascotas({ userId: "u52", character: pj, puedeCuidar: true })
+    assert.deepEqual(paquetes, [52])
+    assert.equal(tabla("Mascotas").get(a.huevo._id).nacimiento.paquete, true)
+    const texto = []
+    recorrer(primera.anuncios[0], (c) => { if (c.type === 10) texto.push(c.content) })
+    assert.ok(texto.join("\n").includes("paquete de cuidados"))
+
+    const b = await servicio.empezarHuevo({ character: pj, soul: alma(52), region: "TOB-01", id: 900, incubadora: true })
+    reloj.ahora += 40 * N.HORA
+    await servicio.cargar(52, { reconocer: true })
+    assert.equal(paquetes.length, 2)                      // se intentó, pero ya lo había recibido
+    assert.equal(tabla("Mascotas").get(b.huevo._id).nacimiento.paquete, undefined)
+})
+
+test("35 · El paquete se guarda una sola vez por personaje y llega al buzón con sus objetos", async () => {
+    const bienvenida = require("../../functions/Mascotas/bienvenida")
+    const buzon = require("../../functions/Buzon/buzon")
+    tabla("Personajes").set(52, { _id: 52 })
+    assert.equal(await bienvenida.entregar(52), true)
+    assert.equal(await bienvenida.entregar(52), false)
+    assert.ok(tabla("Personajes").get(52).aibo.paqueteBienvenida)
+
+    const docs = [...tabla("buzon").values()]
+    assert.equal(docs.length, 1)
+    const [p] = docs
+    assert.equal(p.tipo, "paquete")
+    assert.equal(p.deNombre, "AIBO")
+    assert.equal(p.estado, "nueva")
+    assert.deepEqual(p.objetos.map(o => [o.ID, o.Cantidad]), C.BIENVENIDA.OBJETOS.map(o => [o.ID, o.Cantidad]))
+    assert.equal(buzon.paquetePendiente(p), true)
+    // Abrirlo no lo da por leído ni se puede borrar sin recogerlo
+    await buzon.marcarLeida(p)
+    assert.equal([...tabla("buzon").values()][0].estado, "nueva")
+
+    const ui = require("../../data/UI_ComponentsV2/menuBuzon").construirNotificacion({ userId: "u52", doc: p })
+    const ids = []
+    recorrer(ui, (c) => { if (c.type === 2) ids.push(c.custom_id) })
+    assert.ok(ids.some(id => id.includes("--recibir-")))
+    assert.ok(!ids.some(id => id.includes("--borrar-")))
 })

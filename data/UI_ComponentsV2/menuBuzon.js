@@ -38,7 +38,8 @@ function lineaDe(doc) {
         return `- ${e} ${titulo} de **${doc.deNombre}** · llegó ${ts(doc.creadoEn)} · vuelve ${ts(doc.venceEn)}`
     }
     const nueva = doc.estado === "nueva"
-    return `- ${e} ${nueva ? `**${doc.titulo}**` : doc.titulo} · de ${doc.deNombre} · ${ts(doc.creadoEn)}${nueva ? "" : " · leída"}`
+    const pendiente = doc.objetos?.length && !doc.reclamadoEn
+    return `- ${e} ${nueva ? `**${doc.titulo}**` : doc.titulo} · de ${doc.deNombre} · ${ts(doc.creadoEn)}${pendiente ? " · sin recoger" : nueva ? "" : " · leída"}`
 }
 
 /**
@@ -111,13 +112,23 @@ function construirNotificacion({ userId, doc, avatar, aviso }) {
         "",
         doc.texto || "-# Sin mensaje",
     ]
-    if (aviso) cuerpo.push("", `> ${aviso}`)
-    const componentes = [{ type: 9, components: [textoV2(cuerpo.join("\n"))], accessory: { type: 11, media: { url: avatar || SIN_AVATAR } } }]
+    if (aviso) cuerpo.push("", `> ${String(aviso).replace(/\n/g, "\n> ")}`)
+    const componentes = [{ type: 9, components: [textoV2(cuerpo.join("\n"))], accessory: { type: 11, media: { url: doc.avatar || avatar || SIN_AVATAR } } }]
     if (doc.imagen) componentes.push(separador(), { type: 12, items: [{ media: { url: doc.imagen } }] })
-    componentes.push(separador(), fila(
-        boton(crearCustomId({ action: "buzonBtn", userId, extras: ["borrar", String(doc._id)] }), "Borrar", 4, false, "🗑️"),
-        boton(idLista(userId, "nuevos", "todos", 0), "Volver al buzón", 2, false, "↩️"),
-    ))
+
+    // Paquete con objetos: contenido y botón para recibirlo (no se puede borrar sin recogerlo)
+    const pendiente = Boolean(doc.objetos?.length) && !doc.reclamadoEn
+    if (doc.objetos?.length) {
+        const lista = doc.objetos.map(o => `- **${o.Cantidad}×** ${o.Nombre}`).join("\n")
+        componentes.push(separador(), textoV2(pendiente
+            ? `### 📦 Contenido\n${lista}`
+            : `### 📦 Contenido\n-# Recogido ${ts(doc.reclamadoEn)}`))
+    }
+    const botones = []
+    if (pendiente) botones.push(boton(crearCustomId({ action: "buzonBtn", userId, extras: ["recibir", String(doc._id)] }), "Recoger paquete", 3, false, "📦"))
+    else botones.push(boton(crearCustomId({ action: "buzonBtn", userId, extras: ["borrar", String(doc._id)] }), "Borrar", 4, false, "🗑️"))
+    botones.push(boton(idLista(userId, "nuevos", "todos", 0), "Volver al buzón", 2, false, "↩️"))
+    componentes.push(separador(), fila(...botones))
     return [{ type: 17, accent_color: 0xB79CED, components: componentes }]
 }
 

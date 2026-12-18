@@ -1,5 +1,5 @@
 // ─── Mirar (sección 4) ───────────────────────────────────────────────────────
-// Posturas: neutral | fijo(objetivo) | lado. Un cambio gratis por turno; la postura se mantiene
+// Posturas: lado (de reojo, la inicial) | fijo(objetivo). Ya no existe Neutral (Angel, 2026-12-12). Un cambio gratis por turno; la postura se mantiene
 // entre turnos; la información solo dura mientras se fija la mirada.
 
 const { MIRAR, PISTAS_HP, AFINAR, PROPUESTAS } = require("./config")
@@ -14,14 +14,15 @@ const T = require("./textos")
  */
 function costoTransicion(de, a) {
     if (de.postura === "fijo" && a.postura === "fijo") return PROPUESTAS.MIRAR_FIJO_A_FIJO_GASTA_TURNO   // PROPUESTA: desfijar gratis, fijar B gasta turno
-    if (de.postura === "fijo" && a.postura === "lado") return PROPUESTAS.MIRAR_FIJO_A_LADO_GASTA_TURNO   // PROPUESTA
+    // Fijo → De reojo es volver a la postura inicial: gratis, como el antiguo Fijo → Neutral (Angel, 2026-12-12)
+    if (de.postura === "fijo" && a.postura === "lado") return false
     if (de.postura === "lado" && a.postura === "fijo") return !PROPUESTAS.MIRAR_LADO_A_FIJO_GRATIS      // PROPUESTA
-    return false   // Neutral→Fijo, Fijo→Neutral, Neutral↔De lado: gratis
+    return false
 }
 
 /**
  * Cambia la mirada. Cualquier segundo cambio del turno consume el turno.
- * @param {{ postura: 'neutral'|'fijo'|'lado', objetivoId?: string }} nueva
+ * @param {{ postura: 'fijo'|'lado', objetivoId?: string }} nueva
  * @returns {{ ok: boolean, consumeTurno?: boolean, motivo?: string }}
  */
 function cambiarMirada(session, pj, nueva) {
@@ -29,7 +30,7 @@ function cambiarMirada(session, pj, nueva) {
     if (!c) return { ok: false, motivo: "Mirar no está disponible en este combate." }
     const de = c.mirada
     const a = { postura: nueva.postura, objetivoId: nueva.postura === "fijo" ? String(nueva.objetivoId) : null }
-    if (!["neutral", "fijo", "lado"].includes(a.postura)) return { ok: false, motivo: "Postura desconocida." }
+    if (!["fijo", "lado"].includes(a.postura)) return { ok: false, motivo: "Postura desconocida." }
     if (a.postura === "fijo") {
         const obj = S.buscar(session, a.objetivoId)
         if (!obj || !obj.isNPC || obj.defeated || S.equipoEnemigos(session).indexOf(obj) < 0) return { ok: false, motivo: "No hay nadie ahí a quien mirar." }
@@ -40,7 +41,7 @@ function cambiarMirada(session, pj, nueva) {
     c.mirada = a
     c.cambioGratisUsado = true
     const obj = a.objetivoId ? S.buscar(session, a.objetivoId) : null
-    S.log(session, a.postura === "fijo" ? T.mirar.fijo(pj.Nombre, obj.Nombre) : a.postura === "lado" ? T.mirar.lado(pj.Nombre) : T.mirar.neutral(pj.Nombre))
+    S.log(session, a.postura === "fijo" ? T.mirar.fijo(pj.Nombre, obj.Nombre) : T.mirar.lado(pj.Nombre))
     return { ok: true, consumeTurno }
 }
 

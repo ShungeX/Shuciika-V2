@@ -193,7 +193,7 @@ async function construirModalDeBoton(modalCfg, { indiceBoton, userId, characterI
 
     const titulo = (await resolver(modalCfg.title)) || 'Formulario';
     const modal = new ModalBuilder()
-        .setCustomId(`dialogue_modal-${userId}-${characterId ?? ''}-${indiceBoton}`)
+        .setCustomId(`dialogue_modal-${userId}-${characterId ?? ''}-${indiceBoton}-${userData.stepLockToken}`)
         .setTitle(titulo.slice(0, 45));
 
     // Discord admite como máximo 5 campos, cada uno en su propia fila
@@ -310,8 +310,11 @@ async function ejecutarAccionDialogo({ interaction, userData, accion, param, cha
 
         case 'item': {
             try {
-                await dialogueSystem.handleDarItem(param, { interaction, user: interaction.user, userData });
-                await responder(interaction, { content: `🎁 ¡Has recibido el objeto: \`${param}\`!`, flags: ["Ephemeral"] });
+                const resultado = await dialogueSystem.handleDarItem(param, { interaction, user: interaction.user, userData });
+                const content = resultado.success
+                    ? `🎁 ¡Has recibido el objeto: \`${param}\`!`
+                    : resultado.messages || 'No se pudo entregar el objeto.';
+                await responder(interaction, { content, flags: ["Ephemeral"], allowedMentions: { parse: [] } });
             } catch (err) {
                 console.error('[dialogoAcciones] Error otorgando item:', err);
                 if (!interaction.replied && !interaction.deferred) {

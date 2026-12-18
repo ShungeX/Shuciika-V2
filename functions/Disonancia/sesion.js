@@ -14,7 +14,8 @@ const { porDefecto } = require("./azar")
 
 function estadoCombateJugador() {
     return {
-        mirada: { postura: "neutral", objetivoId: null },
+        // Postura inicial: de reojo (decisión de Angel, 2026-12-12; el documento decía Neutral)
+        mirada: { postura: "lado", objetivoId: null },
         cambioGratisUsado: false,
         afinoEsteTurno: false,
         protegiendo: null,
@@ -106,7 +107,7 @@ function autoDesfijar(session, npc) {
     for (const pj of jugadores(session)) {
         const m = pj.disCombate?.mirada
         if (m?.postura === "fijo" && String(m.objetivoId) === String(npc.ID)) {
-            pj.disCombate.mirada = { postura: "neutral", objetivoId: null }   // no gasta el cambio gratis
+            pj.disCombate.mirada = { postura: "lado", objetivoId: null }   // vuelve a mirar de reojo; no gasta el cambio gratis
         }
     }
 }
@@ -271,7 +272,7 @@ function aplicarDisonanciaJugador(session, pj, cantidad) {
  */
 function sacarJugador(session, pj, r) {
     pj.disCombate.fuera = true
-    pj.disCombate.mirada = { postura: "neutral", objetivoId: null }
+    pj.disCombate.mirada = { postura: "lado", objetivoId: null }
     pj.disCombate.protegiendo = null
     pj.defeated = true
     pj.fueraPorDisonancia = true

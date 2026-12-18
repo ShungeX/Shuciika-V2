@@ -19,6 +19,7 @@ function cumple(doc, filtro = {}) {
                 if (op === "$gte") return valor >= v
                 if (op === "$ne") return valor !== v
                 if (op === "$in") return v.includes(valor)
+                if (op === "$exists") return v ? valor !== undefined : valor === undefined
                 throw new Error(`Operador no soportado en la base falsa: ${op}`)
             })
         }
@@ -72,10 +73,19 @@ Module._load = function (req) {
 
 const servicio = require("../../functions/Mascotas/servicio")
 
+// Animaciones: carpeta falsa en lugar de Cloudinary
+const animaciones = require("../../functions/Mascotas/animaciones")
+const GIF = (nombre) => `https://gif.test/${nombre}.gif`
+animaciones.usarBuscador(async () => [
+    "01-Normal_aa1", "02-Alegre_bb2", "03-Comiendo_cc3", "04-Durmiendo_dd4", "05-Triste_ee5",
+    "06-Sucia_ff6", "07-Enferma_gg7", "08-Bano_hh8", "09-Caminando_ii9",
+].map(n => ({ nombre: n, url: GIF(n) })))
+
+const HUEVO_ADMIN = { ID: 1048, Region: "TOB-01", Nombre: "Huevo administrador", Tipo: ["Consumible", "Huevo", "Mascota"], eclosion_horas: 1 }
 const HUEVO = { ID: 336, Region: "TOB-01", Nombre: "Huevo fragmentado", Rareza: "Resonante", Tipo: ["Huevo", "Mascota"] }
 const HUEVO_RAPIDO = { ID: 900, Region: "TOB-01", Nombre: "Huevo veloz", Tipo: ["Huevo"], eclosion_horas: 24 }
 const DEFINICIONES = [
-    HUEVO, HUEVO_RAPIDO,
+    HUEVO, HUEVO_RAPIDO, HUEVO_ADMIN,
     { ID: 52, Region: "TOB-01", Nombre: "Incubadora", Tipo: ["Herramienta", "Mascota"] },
     { ID: 483, Region: "SKY-02", Nombre: "Mordisquitos", Tipo: ["Consumible", "Mascota"] },
     { ID: 767, Region: "SKY-02", Nombre: "Jabón Nube", Tipo: ["Consumible", "Mascota"] },
@@ -90,13 +100,18 @@ servicio.deps.ahora = () => reloj.ahora
 servicio.deps.azar = () => 0
 servicio.deps.maxEnergia = () => 140
 servicio.deps.definicion = (region, id) => DEFINICIONES.find(d => d.ID === Number(id) && (!region || d.Region === region)) || null
+servicio.deps.definicionActual = async (region, id) => servicio.deps.definicion(region, id)
 servicio.deps.recargarEnergia = async (soul) => tabla("Soul").get(soul._id)?.nucleo?.energy ?? 0
 servicio.deps.consumirObjeto = async (characterId, obj) => { consumidos.push({ characterId, ...obj }); return { success: true } }
 servicio.deps.devolverObjeto = async () => ({ success: true })
+// Paquete de bienvenida: se anota a quién se le mandó (la prueba 34 usa el real)
+const paquetes = []
+servicio.deps.paqueteBienvenida = async (characterId) => { paquetes.push(Number(characterId)); return paquetes.length === 1 }
 
 function limpiar() {
     colecciones.clear()
     consumidos.length = 0
+    paquetes.length = 0
     reloj.ahora = Date.UTC(2026, 10, 15, 18, 0, 0)
 }
 
@@ -113,4 +128,4 @@ function alma(id, energy = 140) {
     return doc
 }
 
-module.exports = { servicio, tabla, reloj, consumidos, limpiar, personaje, alma, HUEVO, HUEVO_RAPIDO, DEFINICIONES }
+module.exports = { servicio, tabla, reloj, consumidos, paquetes, limpiar, personaje, alma, HUEVO, HUEVO_RAPIDO, HUEVO_ADMIN, DEFINICIONES, GIF }

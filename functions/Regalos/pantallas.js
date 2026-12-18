@@ -190,7 +190,7 @@ async function buzon({ userId, personaje, vista = "nuevos", tipo = "todos", pagi
 }
 
 /** Abre cualquier cosa del buzón: un regalo va a su detalle; lo demás se marca como leído. */
-async function verNotificacion({ userId, personaje, id }) {
+async function verNotificacion({ userId, personaje, id, aviso = null }) {
     const datosBuzon = require("../Buzon/buzon")
     const uiBuzon = require("../../data/UI_ComponentsV2/menuBuzon")
     const doc = await datosBuzon.obtener({ personaje, id })
@@ -198,7 +198,7 @@ async function verNotificacion({ userId, personaje, id }) {
     if (datosBuzon.esRegalo(doc)) return detalle({ userId, personaje, regaloId: id })
     await datosBuzon.marcarLeida(doc)
     const remitente = doc.de !== null ? await c.leerPersonaje(doc.de, { "perfil.avatarURL": 1, avatarURL: 1 }) : null
-    return uiBuzon.construirNotificacion({ userId, doc, avatar: c.avatarDe(remitente) })
+    return uiBuzon.construirNotificacion({ userId, doc, avatar: c.avatarDe(remitente), aviso })
 }
 
 async function detalle({ userId, personaje, regaloId, pagina = 0, lineasExtra = [] }) {

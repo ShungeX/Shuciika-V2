@@ -2039,6 +2039,12 @@ function dlgSanearCondicion(nodo, variablesPorNombre, profundidad = 1) {
         const variable = dlgTexto(nodo.variable).trim();
         const declarada = variablesPorNombre.get(variable) || DLG_VARIABLES_SISTEMA.get(variable);
         if (!declarada || !DLG_OPERADORES.includes(nodo.operador)) return null;
+        // Rol: «=» tiene el rol, «!=» no lo tiene; el valor es el ID del rol
+        if (declarada.type === 'rol') {
+            const valor = dlgTexto(nodo.valor, 20).trim();
+            if (!['=', '!='].includes(nodo.operador) || !/^\d{17,20}$/.test(valor)) return null;
+            return { tipo: 'cond', variable, operador: nodo.operador, valor };
+        }
         // Mayor/menor solo sobre números; antes/desde solo sobre fechas
         if (DLG_OPERADORES_ORDEN.includes(nodo.operador) && declarada.type !== 'number') return null;
         if (DLG_OPERADORES_FECHA.includes(nodo.operador) !== (declarada.type === 'fecha')) return null;
@@ -2307,7 +2313,8 @@ function dlgSanearPasos(dialogos, variables, plantillas = []) {
     });
 }
 
-const DLG_TIPOS_NODO = new Set(['inicio', 'mensaje', 'condicion', 'variable', 'fin', 'nota']);
+const { TIPOS: DLG_TIPOS, sanearAccion: dlgSanearAccion } = require('./functions/dialogoGrafo');
+const DLG_TIPOS_NODO = new Set(Object.values(DLG_TIPOS));
 
 /**
  * Sanea el grafo que manda el editor de nodos.
@@ -2317,7 +2324,7 @@ const DLG_TIPOS_NODO = new Set(['inicio', 'mensaje', 'condicion', 'variable', 'f
  * Condición y las asignaciones de los nodos Variable, que solo pueden
  * referirse a variables declaradas en el evento.
  */
-function dlgSanearGrafo(grafo, variables, plantillas = []) {
+function dlgSanearGrafo(grafo, variables, plantillas = [], modo = 'md') {
     if (!grafo || typeof grafo !== 'object') return null;
     const crudos = Array.isArray(grafo.nodes) ? grafo.nodes : [];
     if (crudos.length === 0) return null;
@@ -2345,9 +2352,28 @@ function dlgSanearGrafo(grafo, variables, plantillas = []) {
             // El índice lo pone el compilador al recorrer el grafo, no el nodo
             delete saneado.data.paso.step;
             delete saneado.data.paso.nextStep;
+            // Solo el compilador puede convertir un nodo en un paso de control.
+            delete saneado.data.paso.control;
         } else if (nodo.type === 'condicion') {
             saneado.data.condicion = dlgSanearCondicion(data.condicion, variablesPorNombre, 1)
                 || { tipo: 'grupo', op: 'Y', items: [] };
+        } else if (nodo.type === 'accion') {
+            const accion = dlgSanearAccion(data);
+            if (!accion || modo === 'servidor') return null;
+            Object.assign(saneado.data, accion);
+            // Solo es la etiqueta del lienzo. La entrega usa el ID y el catálogo del bot.
+            if (accion.actionParam && typeof data.nombre === 'string') saneado.data.nombre = data.nombre.slice(0, 120);
+        } else if (nodo.type === 'aleatorio') {
+            // Se guarda aunque tenga menos de dos opciones (a medio editar): el editor
+            // lo marca y el compilador lo trata como un Fin. El nombre es solo del lienzo.
+            saneado.data.opciones = (Array.isArray(data.opciones) ? data.opciones : []).slice(0, 10).map(o => {
+                const peso = Math.round(Number(o?.peso));
+                const opcion = { peso: Number.isFinite(peso) ? Math.min(100, Math.max(1, peso)) : 1 };
+                const nombre = dlgTexto(o?.nombre, 40).trim();
+                if (nombre) opcion.nombre = nombre;
+                return opcion;
+            });
+            saneado.data.noRepetir = data.noRepetir === true;
         } else if (nodo.type === 'variable') {
             saneado.data.setVars = (Array.isArray(data.setVars) ? data.setVars : [])
                 .slice(0, 10)
@@ -2401,6 +2427,20 @@ function dlgSanearGrafo(grafo, variables, plantillas = []) {
         viewport: { x: Number(vp.x) || 0, y: Number(vp.y) || 0, zoom: Number(vp.zoom) || 1 }
     };
 }
+
+// Catálogo reducido para quienes editan diálogos. La administración completa sigue siendo privada.
+app.get('/api/admin/dialogos/catalogo/hechizos', requireAdminOrMod, async (req, res) => {
+    try {
+        const hechizos = await clientdb.db(dbname).collection('Hechizos_globales').find(
+            { 'Adquisicion.via': { $ne: 'luna' } },
+            { projection: { Nombre: 1, Elemento: 1 } }
+        ).toArray();
+        res.json(hechizos.map(h => ({ clave: String(h._id), nombre: h.Nombre, detalle: h.Elemento })));
+    } catch (err) {
+        console.error('Error al listar hechizos de diálogo:', err.message);
+        res.status(500).json({ error: 'No se pudieron cargar los hechizos.' });
+    }
+});
 
 // GET /api/admin/dialogos/hooks (Obtener lista de hooks de evento registrados en data/dialogos/funciones_evento)
 app.get('/api/admin/dialogos/hooks', requireAdminOrMod, (req, res) => {
@@ -2505,7 +2545,7 @@ app.post('/api/admin/dialogos', requireAdminOrMod, async (req, res) => {
 
         const variablesSaneadas = dlgSanearVariables(variables);
         const plantillasSaneadas = dlgSanearPlantillas(plantillas, variablesSaneadas, embedPresets);
-        const grafoSaneado = dlgSanearGrafo(grafo, variablesSaneadas, plantillasSaneadas);
+        const grafoSaneado = dlgSanearGrafo(grafo, variablesSaneadas, plantillasSaneadas, modo);
         if (!grafoSaneado) return res.status(400).json({ error: 'El evento no trae un grafo válido.' });
 
         const safeId = String(_id).trim();
@@ -2613,7 +2653,7 @@ app.put('/api/admin/dialogos/:id', requireAdminOrMod, async (req, res) => {
 
         const variablesSaneadas = dlgSanearVariables(variables);
         const plantillasSaneadas = dlgSanearPlantillas(plantillas, variablesSaneadas, embedPresets);
-        const grafoSaneado = dlgSanearGrafo(grafo, variablesSaneadas, plantillasSaneadas);
+        const grafoSaneado = dlgSanearGrafo(grafo, variablesSaneadas, plantillasSaneadas, modo);
         if (!grafoSaneado) return res.status(400).json({ error: 'El evento no trae un grafo válido.' });
 
         // Quien no es aprobador conserva los vínculos guardados, mande lo que mande
@@ -2720,6 +2760,26 @@ app.post('/api/admin/eventos-mensaje/enviar', requireAdminOrMod, async (req, res
         res.json({ success: true, ...resultado });
     } catch (err) {
         responderErrorEvento(res, err, 'Error enviando evento');
+    }
+});
+
+// POST /api/admin/eventos-mensaje/reemplazar (Cambia el contenido de un mensaje que ya envió el bot)
+// Body: { enlace, origen: 'evento' | 'json', eventoId?, variante?, json? }
+app.post('/api/admin/eventos-mensaje/reemplazar', requireAdminOrMod, async (req, res) => {
+    if (!client) return res.status(503).json({ error: 'Bot no disponible aún' });
+    try {
+        const eventosMensaje = require('./functions/eventosMensaje');
+        const { enlace, origen, eventoId, variante, json } = req.body || {};
+
+        const components = origen === 'json'
+            ? eventosMensaje.componentesDesdeJson(json)
+            : eventosMensaje.obtenerComponentesDeEvento(String(eventoId || ''), variante || null);
+
+        const resultado = await eventosMensaje.reemplazarEventoMensaje(client, GUILD_ID, { enlace, components });
+        console.log(`[Eventos] ${req.session.user.username || req.session.user.id} reemplazó el mensaje ${resultado.messageId} con ${origen === 'json' ? 'un ComponentV2 personalizado' : `'${eventoId}'`}`);
+        res.json({ success: true, ...resultado });
+    } catch (err) {
+        responderErrorEvento(res, err, 'Error reemplazando el mensaje');
     }
 });
 
@@ -6724,7 +6784,7 @@ app.get('/api/admin/system-config', async (req, res) => {
 
         return res.json({
             success: true,
-            global: globalDoc || { _id: "global", prefix: "s!", version: "1.5.0 ✨", versionEco: "0.1", versionSV: "0.1", versionRol: "0.1", versionPETS: "0.1", token: null },
+            global: globalDoc || { _id: "global", prefix: "s!", version: "1.5.0 ✨", versionEco: "0.1", versionSV: "0.1", versionRol: "0.1", versionAIBO: "BETA", token: null },
             rol: rolDoc || { _id: "rol", maxEnergy: 140, regeneracionMinutos: 10 },
             staff: staffDoc || { _id: "staff", Director: [], Subdirector: [], Administradores: [], Vigilantes: [], Ayudantes: [] },
             // Miniaturas del mensaje de administradores (lo guardado o, si no hay, las de la plantilla)
@@ -6761,10 +6821,10 @@ app.post('/api/admin/system-config/save', async (req, res) => {
                 versionEco: String(data.versionEco ?? "0.1"),
                 versionSV: String(data.versionSV ?? "0.1"),
                 versionRol: String(data.versionRol ?? "0.1"),
-                versionPETS: String(data.versionPETS ?? "0.1"),
+                versionAIBO: String(data.versionAIBO ?? "BETA"),   // AIBO = sistema de mascotas (antes versionPETS)
                 token: null
             };
-            await configColl.updateOne({ _id: "global" }, { $set: updateObj }, { upsert: true });
+            await configColl.updateOne({ _id: "global" }, { $set: updateObj, $unset: { versionPETS: "" } }, { upsert: true });
             config.refrescarLocal("global", updateObj);
         } else if (target === "rol") {
             const updateObj = {

@@ -10,8 +10,7 @@ const T = {
     },
     mirar: {
         fijo: (j, n) => `${j} fija la mirada en ${n}.`,
-        lado: (j) => `${j} mira de reojo, sin perder a nadie de vista.`,
-        neutral: (j) => `${j} relaja la mirada.`,
+        lado: (j) => `${j} vuelve a mirar de reojo, sin perder a nadie de vista.`,
         autoDesfijar: (j, n) => `${j} deja de mirar a ${n}.`,
         sinCambio: "Ya estás mirando así.",
         gastaTurno: "Ese cambio de mirada te cuesta el turno.",

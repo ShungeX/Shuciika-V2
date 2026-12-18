@@ -11,7 +11,7 @@ let configState = {
         versionEco: "0.1",
         versionSV: "0.1",
         versionRol: "0.1",
-        versionPETS: "0.1",
+        versionAIBO: "BETA",   // AIBO = sistema de mascotas
         token: null
     },
     rol: {
@@ -95,7 +95,7 @@ const configExport = {
     get versionEco() { return configState.global.versionEco || "0.1"; },
     get versionSV() { return configState.global.versionSV || "0.1"; },
     get versionRol() { return configState.global.versionRol || "0.1"; },
-    get versionPETS() { return configState.global.versionPETS || "0.1"; },
+    get versionAIBO() { return configState.global.versionAIBO || "BETA"; },
     get maxEnergy() { return Number(configState.rol.maxEnergy || 140); },
     get regeneracionMinutos() { return Number(configState.rol.regeneracionMinutos || 10); },
     get token() { return token; }

@@ -65,23 +65,23 @@ const ACCIONES_MASCOTA = {
     alimentar: {
         stat: "hambre", max: "hambrestd", objeto: { ID: 483, Region: "SKY-02" }, consume: true, recupera: 90,
         nombre: "alimento", etiqueta: "Alimentar", hecho: "come feliz", xp: [3, 7],
-        emoji: { name: "cupcake", id: "1374267364702425119" },
+        emoji: { name: "🧁" },   // estándar; el de Discord está en EMOJIS
     },
     limpiar: {
         stat: "higiene", max: "higienestd", objeto: { ID: 767, Region: "SKY-02" }, consume: true, recupera: 120,
         nombre: "limpiador", etiqueta: "Limpiar", hecho: "queda reluciente", xp: [3, 7],
-        emoji: { name: "MimmySwim", id: "1374267620756422736" },
+        emoji: { name: "🫧" },
     },
     jugar: {
         stat: "felicidad", max: "felicidadstd", objeto: { ID: 728, Region: "SKY-02" }, consume: true, recupera: 70,
         nombre: "juguetes", etiqueta: "Jugar", hecho: "juega contigo", xp: [4, 8],
-        emoji: { name: "butterflies", id: "1374267802361532436" },
+        emoji: { name: "🦋" },
     },
     // Dormir no da puntos al instante: la mascota se queda dormida y recupera energía con el tiempo
     dormir: {
         stat: "energia", max: "energiastd", objeto: { ID: 736, Region: "SKY-02" }, consume: false,
         nombre: "cama", etiqueta: "Dormir", hecho: "se acurruca y se duerme", xp: [1, 3],
-        emoji: { name: "eepy_cat", id: "1374267940534358066" },
+        emoji: { name: "💤" },
     },
 }
 
@@ -157,6 +157,7 @@ const HUEVO = {
 
     // Cuidado manual: tres barras de 0 a 100 que bajan solas. El «estado total» es su promedio.
     CUIDADOS: {
+        // emoji: el estándar de la barra, del aviso y del botón (el botón usa el de EMOJIS_BOT si el bot lo tiene)
         limpieza: { accion: "limpiar", etiqueta: "Limpiar", verbo: "Limpias", emoji: "🫧", perdidaPorDia: 48 },
         carino: { accion: "acariciar", etiqueta: "Acariciar", verbo: "Acaricias", emoji: "🤍", perdidaPorDia: 60 },
         calor: { accion: "calentar", etiqueta: "Calentar", verbo: "Calientas", emoji: "🔥", perdidaPorDia: 72 },
@@ -177,6 +178,52 @@ const HUEVO = {
     CALIDAD_INCUBADORA: 70,               // «calidad de crianza» que se anota a un huevo de incubadora
 }
 
+/**
+ * ⚙ Barras de las necesidades (mascota) y de los cuidados (huevo).
+ * Los emojis son emojis de aplicación: cada bot solo puede usar los suyos, por eso hay un juego
+ * por entorno (config/entorno.js). Inicio y fin van llenos o vacíos según el porcentaje.
+ */
+const BARRAS = {
+    SEGMENTOS: 8,                         // piezas del medio
+    EMOJIS: {
+        // Navi: diseño «bonito» (el del sistema antiguo)
+        navi: {
+            llenoInicio: "<:PI:1374224204253237258>",
+            llenoMedio: "<:PM:1374224241708240947>",
+            llenoFin: "<:PE:1374224322943647744>",
+            vacioInicio: "<:EI:1374227001950601266>",
+            vacioMedio: "<:EM:1374224400819294219>",
+            vacioFin: "<:EE:1374224348289699985>",
+        },
+        shuciika: {
+            llenoInicio: "<:InicioPurple:1374206555771244636>",
+            llenoMedio: "<:MiddlePurple:1374206607617163364>",
+            llenoFin: "<:gacePurple:1374206654014292118>",
+            vacioInicio: "<:EmptyInicio:1374206724294049892>",
+            vacioMedio: "<:MiddleInicio:1374206760973373601>",
+            vacioFin: "<:gaceFinal:1374206791793246349>",
+        },
+    },
+}
+
+/**
+ * ⚙ Emojis de los botones y del pie de AIBO, por NOMBRE de emoji de aplicación.
+ * Cada bot resuelve el nombre a su propio emoji al arrancar (utils/emojisApp.js), así que la lista
+ * sirve igual para Navi y Shuciika: basta con que ambas aplicaciones tengan un emoji con ese nombre.
+ * Si un bot no lo tiene se usa el estándar de la acción (o 🐾 en el pie).
+ */
+const EMOJIS = {
+    alimentar: "cupcake",
+    limpiar: "MimmySwim",
+    jugar: "butterflies",
+    dormir: "eepy_cat",              // pendiente: el definitivo
+    huevo_limpieza: "MimmySwim",
+    huevo_carino: "butterflies",
+    huevo_calor: null,               // pendiente: sin emoji propio, usa 🔥
+    aibo: "patitaGato",
+}
+const EMOJI_AIBO_ESTANDAR = "🐾"
+
 /** Rarezas de mascota (claves de modificadoresLv) y cómo se muestran. */
 const RAREZAS = {
     Sencilla: { etiqueta: "Sencilla", estrellas: "✦" },
@@ -188,13 +235,15 @@ const RAREZAS = {
 
 // Especies (data/petsData.json). Rareza del borrador → rareza de mascota:
 // Terrenal → Sencilla · Singular → Brillante · Arcano → Ancestral · Etéreo → Divina · Legendario → Estelar
+// `animaciones`: carpeta de Cloudinary con los GIF de la especie (ver ANIMACIONES). Una sola tanda de
+// GIF sirve para todas las etapas. Sin carpeta se usa la imagen fija.
 const E = (id, tipo, rareza, emoji, extra = {}) => ({ id, tipo, rareza, emoji: { name: emoji }, ...extra })
 const ESPECIES = {
     SLIMC02: E("SLIMC02", "Slime Común", "Sencilla", "🫧"),
     GOLMC01: E("GOLMC01", "Golem Chatarrero", "Sencilla", "🪨"),
     KITSU01: E("KITSU01", "Kitsune Urbano", "Sencilla", "🦊"),
     GOLMP01: E("GOLMP01", "Golem Pixel", "Brillante", "🧱"),
-    KITSB01: E("KITSB01", "Kitsune de Bayas", "Brillante", "🍓"),
+    KITSB01: E("KITSB01", "Kitsune de Bayas", "Brillante", "🍓", { animaciones: "Rol/Mascotas/Kitsune/Bayas" }),
     DRACB01: E("DRACB01", "Draco Bibliotecario", "Ancestral", "📚"),
     DRACG01: E("DRACG01", "Draco Gema", "Ancestral", "💎"),
     GRIFT01: E("GRIFT01", "Grifo Tormentoso", "Ancestral", "🌩️"),
@@ -233,14 +282,78 @@ const TABLAS_HUEVO = {
     ],
 }
 
+/**
+ * ⚙ Animaciones (GIF) de las mascotas.
+ * Cada especie con `animaciones` apunta a una carpeta de Cloudinary con archivos «NN-Nombre.gif»
+ * (01-Normal, 02-Alegre, 03-Comiendo, 04-Durmiendo, 05-Triste, 06-Sucia, 07-Enferma, 08-Bano, 09-Caminando).
+ * Se reconocen por el nombre, sin el número ni el sufijo que añade Cloudinary. Si falta un GIF se usa «normal».
+ */
+const ANIMACIONES = {
+    ARCHIVOS: ["normal", "alegre", "comiendo", "durmiendo", "triste", "sucia", "enferma", "bano", "caminando"],
+    CACHE_HORAS: 6,                       // cada cuánto se vuelve a mirar la carpeta en Cloudinary
+
+    // Justo después de una acción se ve su animación
+    ACCION: { alimentar: "comiendo", limpiar: "bano", jugar: "alegre", dormir: "durmiendo", despertar: "caminando", activar: "caminando" },
+
+    // Si no acaba de pasar nada, manda el estado más importante (en este orden)
+    ESTADO: [
+        { estado: "dormido", animacion: "durmiendo" },
+        { estado: "enfermo", animacion: "enferma" },
+        { stat: "higiene", hasta: 25, animacion: "sucia" },   // higiene ≤ 25%
+        { estado: "deprimido", animacion: "triste" },
+        { estado: "incomodo", animacion: "triste" },
+        { estado: "somnoliento", animacion: "triste" },
+        // «alegre» no va aquí: una mascota bien cuidada se vería siempre alegre y nunca «normal»
+    ],
+    POR_DEFECTO: "normal",
+    NACIMIENTO: "alegre",
+    CAMBIO: "alegre",                     // subida de nivel o de etapa
+}
+
+/** Huevo administrador (solo pruebas): al usarlo se elige qué especie nacerá. */
+const HUEVO_ADMIN = { ID: 1048, Region: "TOB-01" }
+
 const IMAGENES = {
+    // Miniatura del título del Nido mientras hay huevos incubándose (una al azar)
+    NIDO: [
+        "https://i.pinimg.com/736x/a3/e2/16/a3e216caded32afe88c241c19da3729f.jpg",
+        "https://i.pinimg.com/1200x/03/7c/b3/037cb3b1537885a4f5f60eb9e7a700cc.jpg",
+        "https://i.pinimg.com/736x/34/87/85/34878531cab7ac69a16558b8cd1002a8.jpg",
+    ],
+    PREPARANDO: "https://i.pinimg.com/1200x/52/e1/d5/52e1d518f1fca6ff1dfec14e969f2806.jpg",   // pre-incubación
     MASCOTA: "https://i.pinimg.com/736x/88/84/49/8884495fca5c3040940759b4e9098727.jpg",
     HUEVO: "https://i.pinimg.com/736x/88/84/49/8884495fca5c3040940759b4e9098727.jpg",
     CAMBIO: "https://c.tenor.com/D-QwKDFNrLIAAAAC/tenor.gif",
 }
 
+/**
+ * ⚙ Paquete de bienvenida de la AIBO: llega al buzón con la PRIMERA mascota que nace de un personaje,
+ * una sola vez por personaje (marca Personajes.aibo.paqueteBienvenida). El huevo administrador cuenta.
+ * Se recibe desde /rol buzon: lo que no cabe en el inventario se queda en el paquete.
+ */
+const BIENVENIDA = {
+    REMITENTE: "AIBO",
+    TITULO: "Paquete de cuidados",
+    AVATAR: IMAGENES.PREPARANDO,
+    TEXTO:
+        "Querido compañero:\n\n" +
+        "La emoción de recibir a una mascota conlleva darle un cuidado completo. Es por eso que te enviamos " +
+        "este paquete de cuidados, para que sus primeros días estén llenos de comida, juegos y un lugar cálido " +
+        "donde descansar.\n\n" +
+        "Para nosotros, adoptar no termina el día en que nace: es el comienzo de un lazo que hay que hacer durar. " +
+        "Si alguna vez necesitas ayuda, la Recepción del AIBO siempre está abierta.\n\n" +
+        "*Compañeros del Bosque, hoy y siempre.*\n" +
+        "-# Alianza del Instituto con el Bosque y sus Orígenes",
+    OBJETOS: [
+        { ID: 483, Region: "SKY-02", Cantidad: 5 },   // alimento
+        { ID: 767, Region: "SKY-02", Cantidad: 5 },   // limpieza
+        { ID: 728, Region: "SKY-02", Cantidad: 3 },   // juguete
+        { ID: 736, Region: "SKY-02", Cantidad: 1 },   // cama (herramienta: sin ella no puede dormir)
+    ],
+}
+
 module.exports = {
     petConfig, petDesgaste, desgasteEtapa, ETAPAS, modificadoresLv, modifEtapa, pesosEstados,
     PROGRESION, ACCIONES_MASCOTA, SUENO, ESTADOS_MASCOTA, ACELERACION_PENALIZACION, DESGASTE_ENERGIA_LLENITO,
-    LIMITES, HUEVO, RAREZAS, ESPECIES, TABLAS_HUEVO, IMAGENES,
+    LIMITES, HUEVO, BARRAS, EMOJIS, EMOJI_AIBO_ESTANDAR, RAREZAS, ESPECIES, TABLAS_HUEVO, ANIMACIONES, HUEVO_ADMIN, IMAGENES, BIENVENIDA,
 }

@@ -6,7 +6,10 @@
 //   • "regalo"  → lo crea /rol regalar (functions/Regalos/regalos.js). Los
 //                 documentos viejos sin `tipo` también son regalos.
 //   • "carta" | "paquete" | "sistema" → avisos genéricos con título y texto
-//                 (functions/Buzon/buzon.js → notificar).
+//                 (functions/Buzon/buzon.js → notificar). Un "paquete" puede llevar
+//                 `objetos` [{ ID, Region, Nombre, Cantidad }]: se reciben con
+//                 recibirPaquete y sigue como "nueva" hasta que se recibe entero
+//                 (lo que no cabe en el inventario se queda dentro).
 //
 // Estados: los regalos usan pendiente | reportado | abierto | devuelto |
 // descartado. Las demás notificaciones usan nueva | leida.

@@ -280,8 +280,53 @@ async function enviarEventoMensaje(client, guildId, { canalId, components, titul
     }
 }
 
+/**
+ * Lee un enlace de mensaje de Discord (o «canalId/mensajeId», o «canalId-mensajeId»
+ * como lo copia Discord con Mayús). @returns {{ canalId: string, mensajeId: string }}
+ */
+function leerEnlaceMensaje(enlace) {
+    const texto = String(enlace || "").trim()
+    const m = /channels\/(?:@me|\d{17,20})\/(\d{17,20})\/(\d{17,20})/.exec(texto)
+        || /^(\d{17,20})[\/\-](\d{17,20})$/.exec(texto)
+    if (!m) throw new ErrorEvento(400, "Pega el enlace del mensaje (clic derecho → Copiar enlace del mensaje).")
+    return { canalId: m[1], mensajeId: m[2] }
+}
+
+/**
+ * Sustituye el contenido de un mensaje que ya envió el bot por estos componentes.
+ * El mensaje conserva su sitio en el canal; solo se puede con mensajes del propio bot.
+ * @returns {Promise<{ url: string, messageId: string, channelId: string, tipo: string }>}
+ */
+async function reemplazarEventoMensaje(client, guildId, { enlace, components }) {
+    const problemas = validarComponentesV2(components)
+    if (problemas.length) throw new ErrorEvento(400, problemas.join(" "))
+
+    const { canalId, mensajeId } = leerEnlaceMensaje(enlace)
+    const { canal, info } = await resolverDestino(client, guildId, canalId)
+    if (!canal.permissionsFor(client.user)?.has(PermissionFlagsBits.ViewChannel)) {
+        throw new ErrorEvento(403, `El bot no puede ver #${info.nombre}.`)
+    }
+
+    const mensaje = await canal.messages.fetch(mensajeId).catch(() => null)
+    if (!mensaje) throw new ErrorEvento(404, "No encuentro ese mensaje. Revisa el enlace y que el bot pueda ver el canal.")
+    if (mensaje.author?.id !== client.user.id) {
+        throw new ErrorEvento(403, "Ese mensaje no lo envió este bot: Discord solo deja editar mensajes propios. Envíalo de nuevo desde aquí y borra el viejo.")
+    }
+
+    try {
+        // content/embeds vacíos: un mensaje clásico no puede pasar a V2 conservándolos
+        const editado = await mensaje.edit({ content: null, embeds: [], components: limpiarParaEnvio(components), flags: ["IsComponentsV2"] })
+        return { tipo: info.tipo, channelId: canal.id, messageId: editado.id, url: editado.url }
+    } catch (err) {
+        const detalle = err.rawError?.errors ? ` ${JSON.stringify(err.rawError.errors).slice(0, 600)}` : ""
+        throw new ErrorEvento(400, `Discord rechazó el cambio: ${err.message}${detalle}`)
+    }
+}
+
 module.exports = {
     EVENTOS_DIR,
+    leerEnlaceMensaje,
+    reemplazarEventoMensaje,
     ErrorEvento,
     listarEventos,
     obtenerComponentesDeEvento,

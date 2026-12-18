@@ -530,7 +530,14 @@ module.exports = {
             case 'afk_total': {
                 return colorizeText(accion.data.textoLog || `${accion.data.personaje || 'Un jugador'} ha sido marcado como AFK.`, colores.gray);
             }
+            // Rendirse (turnProcessor 'surrender'): antes caía en "Acción desconocida."
+            case 'surrender': {
+                const quien = colorizeText(accion.data?.combatiente || 'Un combatiente', colores.green);
+                return `${quien} se rinde y abandona el combate.`;
+            }
             default:
+                // Cualquier registro con texto propio se muestra tal cual en lugar de "Acción desconocida."
+                if (accion.data?.textoLog) return colorizeText(accion.data.textoLog, colores.gray);
                 return 'Acción desconocida.';
         }
     },

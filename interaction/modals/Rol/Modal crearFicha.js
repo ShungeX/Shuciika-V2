@@ -747,7 +747,7 @@ module.exports = crearModal({
                 const peso = interaction.fields.getTextInputValue("peso")
 
                 if (isNaN(peso)) {
-                    return interaction.reply({ content: "Colocaste un valor incorrecto en **`estatura`** (・・;).\n `[Solo se admiten valores numericos]`", flags: ["Ephemeral"] })
+                    return interaction.reply({ content: "Colocaste un valor incorrecto en **`peso`** (・・;).\n `[Solo se admiten valores numericos]`", flags: ["Ephemeral"] })
                 }
 
                 if (peso < 20 || peso > 120) {

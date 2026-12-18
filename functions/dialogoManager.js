@@ -1,9 +1,28 @@
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, StringSelectMenuBuilder, ButtonStyle } = require('discord.js');
-const fs = require('fs');
-const path = require('path');
-const { despertarAlma } = require('../interaction/selectMenus/Rol/Despertar options.js');
 const { crearCustomId } = require('../utils/constructores/customId');
-const { pasosDeDialogo, invalidarCache, esPasoDeControl } = require('./dialogoGrafo');
+const { pasosDeDialogo, invalidarCache, esPasoDeControl, sanearAccion } = require('./dialogoGrafo');
+const rolesDialogo = require('./dialogoRoles');
+
+// Última opción que salió en cada nodo Aleatorio con «no repetir», por personaje.
+// Vive en memoria: tras un reinicio cualquier opción vuelve a valer.
+const ultimaOpcionAleatoria = new Map();
+
+/**
+ * Índice de una opción según su peso. Con `excluir`, esa opción no puede salir
+ * (siempre que quede alguna otra).
+ */
+function elegirOpcionAleatoria(opciones, excluir, azar = Math.random) {
+    const candidatas = opciones
+        .map((o, i) => ({ i, peso: Math.max(1, Number(o?.peso) || 1) }))
+        .filter(o => opciones.length < 2 || o.i !== excluir);
+    const total = candidatas.reduce((s, o) => s + o.peso, 0);
+    let tirada = azar() * total;
+    for (const o of candidatas) {
+        tirada -= o.peso;
+        if (tirada < 0) return o.i;
+    }
+    return candidatas[candidatas.length - 1]?.i ?? 0;
+}
 
 class DialogueSystem {
 
@@ -32,7 +51,10 @@ class DialogueSystem {
         this.registerCommandHandler('show_inventory', this.handleShowInventory.bind(this));
         this.registerCommandHandler('close_inventory', this.handleCloseInventory.bind(this));
         this.registerCommandHandler('resume_exploracion', this.handleResumeExploracion.bind(this));
-        this.registerCommandHandler('dar_item', this.handleDarItem.bind(this));
+        this.registerCommandHandler('dar_item', async (param, contexto) => {
+            await this.handleDarItem(param, contexto);
+            return ''; // El resultado del inventario no forma parte del texto.
+        });
         this.registerCommandHandler('dar_hechizo', this.handleDarHechizo.bind(this));
         this.registerCommandHandler('show_perfil', this.handleShowPerfil.bind(this));
         this.registerCommandHandler('show_guía_principiante', this.handleShowGuiaPrincipiante.bind(this));
@@ -121,6 +143,10 @@ class DialogueSystem {
             '$apertura_abierta': !apertura.preApertura(),
             '$ceremonia_pasada': ts > 0 && Date.now() / 1000 >= ts,
             '$ficha_t0': Boolean(userData?.charDoc?.registroT0),
+            // Se lee del personaje al empezar: la vez en curso aún no cuenta
+            '$veces_completado': Number((userData?.charDoc?.estado?.eventosDialogos || [])
+                .find(e => e.ID === userData?.dialogueId)?.repetido) || 0,
+            '$rol': Array.isArray(userData?.rolesMiembro) ? userData.rolesMiembro : [],
         };
     }
 
@@ -136,47 +162,42 @@ class DialogueSystem {
     // HANDLERS DE LA TABLA DE DESPACHO
     // ==========================================
 
-    async handleDarItem(param, { interaction, user }) {
-        if (!param) return '';
-        try {
-            const lastUnderscore = param.lastIndexOf('_');
-            if (lastUnderscore === -1) return '';
-            const region = param.substring(0, lastUnderscore);
-            const itemId = Number(param.substring(lastUnderscore + 1));
+    async handleDarItem(param, { user, userData, cantidad = 1 }) {
+        const accion = sanearAccion({ actionType: 'item', actionParam: param, cantidad });
+        if (!accion) return { success: false, messages: 'La clave del objeto o la cantidad no es válida.' };
 
-            const clientdb = require('../Server');
-            const dbRol = clientdb.db("Rol_db");
-            const bdobjeto = dbRol.collection("Objetos_globales");
-            const personajes = dbRol.collection("Personajes");
-
-            const objetoDoc = await bdobjeto.findOne({ _id: region, "Objetos.ID": Number(itemId) });
-            const objfind = objetoDoc?.Objetos?.find(o => Number(o.ID) === Number(itemId));
-
-            const charDoc = await this.obtenerPersonajeActivo(user.id, userData?.charId);
-            if (charDoc) {
-                const updateInventario = require('./updateInventario');
-                const clientObj = this.client || interaction?.client || require('../bot');
-                await updateInventario(clientObj, interaction, charDoc._id, {
-                    isItem: true,
-                    ID: itemId,
-                    Region: region,
-                    Nombre: objfind?.Nombre || 'Objeto',
-                    Tipo: objfind?.Tipo || [],
-                    cantidad: 1
-                });
-                console.log(`[dialogoManager] {dar_item} Objeto ${region}_${itemId} otorgado a personaje activo ${charDoc._id}`);
-            }
-        } catch (err) {
-            console.error('[dialogoManager] Error en handler dar_item:', err);
+        const clave = accion.actionParam;
+        const separador = clave.lastIndexOf('_');
+        const region = clave.slice(0, separador);
+        const itemId = Number(clave.slice(separador + 1));
+        const catalogo = require('./catalogoObjetos');
+        // Los ID se repiten entre regiones. Buscar siempre dentro de la región elegida.
+        const deRegion = () => catalogo.getObjetosDeRegion(region).find(o => Number(o.ID) === itemId);
+        let objeto = deRegion();
+        if (!objeto) {
+            await catalogo.recargarRegion(null, region);
+            objeto = deRegion();
         }
-        return '';
+        if (!objeto) return { success: false, messages: 'No se encontró el objeto en esa región.' };
+
+        const { leerPersonaje, agregarPilas } = require('./Regalos/comun');
+        const { limitarEntradas } = require('./Objetos/limiteInventario');
+        const personaje = userData?.charDoc || await this.obtenerPersonajeActivo(user.id, userData?.charId || userData?.soulId);
+        const actual = await leerPersonaje(personaje?._id, { 'economia.Inventario': 1, 'economia.Mochila': 1 });
+        if (!actual) return { success: false, messages: 'No se encontró el personaje del diálogo.' };
+
+        const entrada = { ID: itemId, Region: region, Nombre: objeto.Nombre, Cantidad: cantidad };
+        const { admitidos, aviso } = await limitarEntradas(actual, [entrada]);
+        if (!admitidos.length) return { success: false, lleno: true, messages: aviso };
+        await agregarPilas(actual._id, admitidos);
+        return { success: true, aviso, recortado: Boolean(aviso) };
     }
 
     /** {dar_hechizo:ID} — enseña un hechizo (pruebas narrativas de Cánticos, regalos de evento). */
     async handleDarHechizo(param, { user, userData }) {
         if (!param) return '';
         try {
-            const charDoc = await this.obtenerPersonajeActivo(user.id, userData?.charId);
+            const charDoc = userData?.charDoc || await this.obtenerPersonajeActivo(user.id, userData?.charId || userData?.soulId);
             if (!charDoc) return '';
             const { darHechizo } = require('./Duelo/hechizos/adquisicion');
             const r = await darHechizo(charDoc._id, String(param).trim());
@@ -193,11 +214,8 @@ class DialogueSystem {
 
     async handleShowInventory(param, { interaction, user, userData }) {
         try {
-            const clientdb = require('../Server');
-            const dbRol = clientdb.db("Rol_db");
-            const personajes = dbRol.collection("Personajes");
-
-            const charDoc = await this.obtenerPersonajeActivo(user.id, userData?.charId);
+            // Releer después de una entrega para que se vea el inventario actualizado.
+            const charDoc = await this.obtenerPersonajeActivo(user.id, userData?.charDoc?._id || userData?.charId || userData?.soulId);
             const inventario = charDoc?.economia?.Inventario || charDoc?.Inventario || [];
             const itemsValidos = inventario.filter(i => Number(i.Cantidad ?? i.cantidad ?? 0) > 0);
 
@@ -690,6 +708,7 @@ class DialogueSystem {
             type,
             dialogueId,
             currentStep: 0,
+            stepResolved: true, // Un botón anterior no puede saltar a acciones antes de la primera pregunta.
             messageIds: [],
             context: options.context || {},
             datems: options.context?.code,
@@ -700,7 +719,10 @@ class DialogueSystem {
             limite: dialogue.limite ?? null,
             isFirstExploracion: Boolean(options.isFirstExploracion || dialogueId === 'first_exploracion'),
             soulId: options.soulId || null,
-            charDoc: charDoc || null
+            charId: charDoc?._id ?? options.charId ?? null,
+            charDoc: charDoc || null,
+            // Roles del miembro para las condiciones de $rol. Los nodos de rol los actualizan.
+            rolesMiembro: await rolesDialogo.rolesDelMiembro(user, interaction)
         });
 
         // Si el objetivo es MD y viene de una interacción en un canal
@@ -792,6 +814,55 @@ class DialogueSystem {
         return texto.replace(/\[([^\]\n]+)\]\.md\b/g, (_, etiqueta) => `[${etiqueta}](${url})`);
     }
 
+    // Se ejecuta también al iniciar sin interacción (por ejemplo en un evento grupal).
+    async ejecutarAccionAutomatica(paso, { interaction, user, userData }) {
+        const { actionType, actionParam, cantidad } = paso;
+        if (actionType === 'item' || actionType === 'dar_hechizo') {
+            // Marcar antes de la primera espera. Volver atrás no duplica un premio.
+            const premios = userData.premiosEntregados ??= new Set();
+            const clave = paso.nodoId ?? paso.step;
+            if (premios.has(clave)) return;
+            premios.add(clave);
+        }
+
+        const contexto = { interaction, user, userData };
+        switch (actionType) {
+            case 'item': {
+                const resultado = await this.handleDarItem(actionParam, { ...contexto, cantidad });
+                if (!resultado.success || resultado.recortado) {
+                    const aviso = resultado.aviso || resultado.messages;
+                    console.warn('[dialogoManager] Entrega de objeto incompleta:', actionParam, aviso);
+                    if (resultado.lleno || resultado.recortado) {
+                        await user.send({ content: aviso, allowedMentions: { parse: [] } });
+                    }
+                }
+                break;
+            }
+            case 'dar_hechizo':
+                await this.handleDarHechizo(actionParam, contexto);
+                break;
+            case 'dar_rol':
+            case 'quitar_rol': {
+                const r = await rolesDialogo.cambiarRol(user, actionParam, actionType === 'dar_rol', `Diálogo ${userData.dialogueId}`);
+                if (!r.ok) console.warn(`[dialogoManager] {${actionType}} ${actionParam} en '${userData.dialogueId}' para ${user.id}: ${r.motivo}`);
+                if (r.roles) userData.rolesMiembro = r.roles;
+                break;
+            }
+            case 'inventory':
+                await this.handleShowInventory(null, contexto);
+                break;
+            case 'close_inventory':
+                await this.handleCloseInventory(null, contexto);
+                break;
+            case 'perfil': {
+                const messageOptions = {};
+                await this.handleShowPerfil(null, { ...contexto, messageOptions });
+                if (messageOptions.components?.length) await user.send(messageOptions);
+                break;
+            }
+        }
+    }
+
     async processNextStep(interaction, member) {
         const user = interaction?.user || member;
         const userData = this.activeDialogues.get(user.id);
@@ -807,24 +878,38 @@ class DialogueSystem {
         const stepsList = pasosDeDialogo(dialogue);
         let currentDialogue = stepsList[userData.currentStep];
 
-        // Pasos de control: los nodos Condición, Variable y Fin del editor no
-        // envían nada a Discord, solo deciden por dónde sigue el diálogo. Se
-        // encadenan aquí hasta dar con un paso que sí tenga mensaje.
+        // Los controles avanzan en orden sin temporizador ni mensaje de relleno.
         let saltosDeControl = 0;
+        const accionesDelTramo = new Set();
         while (esPasoDeControl(currentDialogue)) {
-            if (++saltosDeControl > 100) {
+            if (++saltosDeControl > 100 || accionesDelTramo.has(userData.currentStep)) {
                 console.error(`[dialogoManager] Bucle de nodos de control en '${userData.dialogueId}': se corta el diálogo.`);
                 userData.currentStep = stepsList.length;
                 currentDialogue = undefined;
                 break;
             }
 
-            if (currentDialogue.control === 'variable') {
+            if (currentDialogue.control === 'accion') {
+                accionesDelTramo.add(userData.currentStep);
+                try {
+                    await this.ejecutarAccionAutomatica(currentDialogue, { interaction, user, userData });
+                } catch (err) {
+                    console.error('[dialogoManager] Error en acción del diálogo:', userData.dialogueId, currentDialogue.nodoId, err);
+                }
+                if (this.activeDialogues.get(user.id) !== userData) return false;
+                userData.currentStep = Number(currentDialogue.nextStep);
+            } else if (currentDialogue.control === 'variable') {
                 const { aplicarSetVar } = require('../interaction/dialogoAcciones');
                 for (const setVar of currentDialogue.setVars || []) {
                     aplicarSetVar(userData, dialogue, setVar);
                 }
                 userData.currentStep = Number(currentDialogue.nextStep);
+            } else if (currentDialogue.control === 'aleatorio') {
+                const clave = `${userData.dialogueId}|${currentDialogue.nodoId}|${userData.charId ?? user.id}`;
+                const anterior = currentDialogue.noRepetir ? ultimaOpcionAleatoria.get(clave) : undefined;
+                const indice = elegirOpcionAleatoria(currentDialogue.opciones, anterior);
+                if (currentDialogue.noRepetir) ultimaOpcionAleatoria.set(clave, indice);
+                userData.currentStep = Number(currentDialogue.opciones[indice]?.step ?? stepsList.length);
             } else if (currentDialogue.control === 'condicion') {
                 const { evaluarCondicion } = require('./dialogoCondiciones');
                 const cumple = evaluarCondicion(currentDialogue.condicion, this.contextoConSistema(userData), dialogue?.variables);
@@ -897,11 +982,12 @@ class DialogueSystem {
         currentDialogue = pasoConVariante(currentDialogue, userData.varianteActiva);
         this.activeDialogues.set(user.id, userData);
 
-        // 1. Mostrar/Enviar/Editar inmediatamente el mensaje del paso ACTUAL (Step N)
+        // Guardar el mensaje de la pregunta, independientemente de la clave de edición.
+        let mensajeDelPaso;
         if (currentDialogue.multipleMessages) {
             await this.processMultipleMessages(currentDialogue.multipleMessages, interaction, userData, user);
         } else {
-            await this.sendEditMessage(currentDialogue, interaction, userData, 0, user);
+            mensajeDelPaso = await this.sendEditMessage(currentDialogue, interaction, userData, 0, user);
         }
 
         const hasComponents = (Array.isArray(currentDialogue.components) && currentDialogue.components.length > 0) || (Array.isArray(currentDialogue.buttons) && currentDialogue.buttons.length > 0);
@@ -910,6 +996,7 @@ class DialogueSystem {
         if (hasComponents) {
             const stepToken = Date.now() + "_" + Math.random().toString(36).substring(2, 8);
             userData.stepLockToken = stepToken;
+            userData.stepMessageId = mensajeDelPaso?.id;
             userData.stepResolved = false;
 
             // Si esperarRespuesta es true: ignora pause/delay y espera indefinidamente al usuario
@@ -1590,4 +1677,4 @@ class DialogueSystem {
     }
 }
 
-module.exports = new DialogueSystem();
+module.exports = new DialogueSystem();module.exports.elegirOpcionAleatoria = elegirOpcionAleatoria;

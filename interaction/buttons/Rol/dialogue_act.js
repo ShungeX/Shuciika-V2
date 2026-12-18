@@ -46,7 +46,7 @@ module.exports = {
         }
 
         // Protección atómica contra race conditions (ej. si el timeout acaba de expirar)
-        if (userData.stepResolved) {
+        if (userData.stepResolved || (userData.stepMessageId && interaction.message?.id !== userData.stepMessageId)) {
             return interaction.reply({ content: "El tiempo para responder ya ha expirado o ya se procesó una acción.", flags: ["Ephemeral"] });
         }
 
@@ -63,6 +63,9 @@ module.exports = {
             const a = accionDeComponente(b);
             return a.actionType === action && String(a.actionParam || '') === String(param || '');
         });
+        if (indiceBoton === -1 && (action === 'item' || action === 'jump')) {
+            return interaction.reply({ content: "Ese botón ya no pertenece al paso actual.", flags: ["Ephemeral"] });
+        }
         if (indiceBoton === -1) {
             indiceBoton = botones.findIndex(b => accionDeComponente(b).actionType === action);
         }
