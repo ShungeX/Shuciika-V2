@@ -193,6 +193,50 @@ class DialogueSystem {
         return { success: true, aviso, recortado: Boolean(aviso) };
     }
 
+    /**
+     * Quita un objeto del inventario del personaje: `cantidad` unidades, o todas
+     * con `todas`. Si tiene menos, se lleva lo que haya; si no tiene, no pasa nada.
+     * @returns {Promise<{ success: boolean, quitadas: number, messages?: string }>}
+     */
+    async handleQuitarItem(param, { user, userData, cantidad = 1, todas = false }) {
+        const accion = sanearAccion({ actionType: 'quitar_item', actionParam: param, cantidad, todas });
+        if (!accion) return { success: false, quitadas: 0, messages: 'La clave del objeto o la cantidad no es válida.' };
+
+        const separador = accion.actionParam.lastIndexOf('_');
+        const region = accion.actionParam.slice(0, separador);
+        const itemId = Number(accion.actionParam.slice(separador + 1));
+        const personaje = userData?.charDoc || await this.obtenerPersonajeActivo(user.id, userData?.charId || userData?.soulId);
+        if (personaje?._id === undefined) return { success: false, quitadas: 0, messages: 'No se encontró el personaje del diálogo.' };
+
+        const personajes = require('../Server').db('Rol_db').collection('Personajes');
+        const INV = 'economia.Inventario';
+        // Solo pilas normales: las instancias únicas (bolsas de regalo) no se tocan
+        const esPila = (i) => Number(i?.ID) === itemId && String(i?.Region) === region && i?.instanciaID === undefined;
+        let pendiente = accion.todas ? Infinity : accion.cantidad;
+        let quitadas = 0;
+
+        // Pila a pila y con la cantidad leída en el filtro: si otra operación la
+        // cambia entre medias, el update no coincide y se vuelve a leer.
+        for (let intento = 0; intento < 5 && pendiente > 0; intento++) {
+            const doc = await personajes.findOne({ _id: personaje._id }, { projection: { [INV]: 1 } });
+            const pila = (doc?.economia?.Inventario || []).find(i => esPila(i) && Number(i.Cantidad) > 0);
+            if (!pila) break;
+            const tiene = Number(pila.Cantidad);
+            const resta = Math.min(tiene, pendiente);
+            const r = await personajes.updateOne(
+                { _id: personaje._id, [INV]: { $elemMatch: { ID: pila.ID, Region: region, instanciaID: { $exists: false }, Cantidad: tiene } } },
+                { $inc: { [`${INV}.$.Cantidad`]: -resta } }
+            );
+            if (r.modifiedCount !== 1) continue;
+            quitadas += resta;
+            pendiente -= resta;
+        }
+        if (quitadas > 0) {
+            await personajes.updateOne({ _id: personaje._id }, { $pull: { [INV]: { Cantidad: { $lte: 0 } } } });
+        }
+        return { success: true, quitadas };
+    }
+
     /** {dar_hechizo:ID} — enseña un hechizo (pruebas narrativas de Cánticos, regalos de evento). */
     async handleDarHechizo(param, { user, userData }) {
         if (!param) return '';
@@ -817,7 +861,7 @@ class DialogueSystem {
     // Se ejecuta también al iniciar sin interacción (por ejemplo en un evento grupal).
     async ejecutarAccionAutomatica(paso, { interaction, user, userData }) {
         const { actionType, actionParam, cantidad } = paso;
-        if (actionType === 'item' || actionType === 'dar_hechizo') {
+        if (actionType === 'item' || actionType === 'dar_hechizo' || actionType === 'quitar_item') {
             // Marcar antes de la primera espera. Volver atrás no duplica un premio.
             const premios = userData.premiosEntregados ??= new Set();
             const clave = paso.nodoId ?? paso.step;
@@ -841,6 +885,11 @@ class DialogueSystem {
             case 'dar_hechizo':
                 await this.handleDarHechizo(actionParam, contexto);
                 break;
+            case 'quitar_item': {
+                const r = await this.handleQuitarItem(actionParam, { ...contexto, cantidad, todas: paso.todas === true });
+                if (!r.success) console.warn('[dialogoManager] No se pudo quitar el objeto:', actionParam, r.messages);
+                break;
+            }
             case 'dar_rol':
             case 'quitar_rol': {
                 const r = await rolesDialogo.cambiarRol(user, actionParam, actionType === 'dar_rol', `Diálogo ${userData.dialogueId}`);

@@ -61,12 +61,14 @@ function sanearAccion(data) {
     if (actionType === 'dar_rol' || actionType === 'quitar_rol') {
         return /^\d{17,20}$/.test(actionParam) ? { actionType, actionParam } : null;
     }
-    if (actionType !== 'item') return null;
+    if (actionType !== 'item' && actionType !== 'quitar_item') return null;
 
     const clave = /^(.+)_(\d+)$/.exec(actionParam);
-    const cantidad = data.cantidad === undefined ? 1 : data.cantidad;
+    // «Quitar todas» no necesita cantidad: se lleva lo que tenga el personaje
+    const todas = actionType === 'quitar_item' && data.todas === true;
+    const cantidad = todas ? 1 : (data.cantidad === undefined ? 1 : data.cantidad);
     if (!clave || !Number.isSafeInteger(Number(clave[2])) || !Number.isSafeInteger(cantidad) || cantidad < 1) return null;
-    return { actionType, actionParam, cantidad };
+    return todas ? { actionType, actionParam, cantidad, todas } : { actionType, actionParam, cantidad };
 }
 
 function esSelect(comp) {

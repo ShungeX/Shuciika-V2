@@ -357,3 +357,14 @@ test('Condición $rol → Quitar rol: devolver la credencial cambia la rama sigu
         [['quitar_rol', user.id, ROL], ['mensaje', 'Gracias por devolverla']]);
     assert.deepEqual(userData.rolesMiembro, []);
 });
+
+test('Quitar objeto acepta cantidad o «todas», con la misma clave que Entregar', () => {
+    assert.deepEqual(sanearAccion({ actionType: 'quitar_item', actionParam: 'SKY-02_483', cantidad: 2 }),
+        { actionType: 'quitar_item', actionParam: 'SKY-02_483', cantidad: 2 });
+    assert.deepEqual(sanearAccion({ actionType: 'quitar_item', actionParam: 'SKY-02_483', cantidad: 'x', todas: true }),
+        { actionType: 'quitar_item', actionParam: 'SKY-02_483', cantidad: 1, todas: true });
+    assert.equal(sanearAccion({ actionType: 'quitar_item', actionParam: 'SKY-02_483', cantidad: 0 }), null);
+    assert.equal(sanearAccion({ actionType: 'quitar_item', actionParam: 'sin_clave' }), null);
+    // «todas» solo existe para quitar
+    assert.equal(sanearAccion({ actionType: 'item', actionParam: 'SKY-02_483', todas: true }).todas, undefined);
+});
