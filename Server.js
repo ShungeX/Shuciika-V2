@@ -2374,6 +2374,8 @@ function dlgSanearGrafo(grafo, variables, plantillas = [], modo = 'md') {
                 return opcion;
             });
             saneado.data.noRepetir = data.noRepetir === true;
+        } else if (nodo.type === 'destino') {
+            saneado.data.destino = data.destino === 'efimero' ? 'efimero' : 'md';
         } else if (nodo.type === 'variable') {
             saneado.data.setVars = (Array.isArray(data.setVars) ? data.setVars : [])
                 .slice(0, 10)

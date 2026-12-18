@@ -18,6 +18,7 @@ const TIPOS = {
     CONDICION: 'condicion',
     VARIABLE: 'variable',
     ALEATORIO: 'aleatorio',
+    DESTINO: 'destino',
     FIN: 'fin',
     NOTA: 'nota',
 };
@@ -33,7 +34,14 @@ const MAX_OPCIONES_ALEATORIAS = 10;
 const PESO_MAX = 100;
 
 /** Los controles avanzan sin crear un mensaje de diálogo ni esperar respuesta. */
-const CONTROLES = new Set([TIPOS.CONDICION, TIPOS.VARIABLE, TIPOS.ACCION, TIPOS.ALEATORIO, TIPOS.FIN]);
+const CONTROLES = new Set([TIPOS.CONDICION, TIPOS.VARIABLE, TIPOS.ACCION, TIPOS.ALEATORIO, TIPOS.DESTINO, TIPOS.FIN]);
+
+/**
+ * Destino de los mensajes desde un nodo Destino: 'md' (mensajes directos) o
+ * 'efimero' (solo lo ve el jugador, en el canal donde pulsó). Por defecto, MD.
+ */
+const DESTINOS = ['md', 'efimero'];
+const sanearDestino = (data) => (data?.destino === 'efimero' ? 'efimero' : 'md');
 
 /**
  * Opciones de un nodo Aleatorio: de 2 a 10, cada una con un peso entero de 1 a 100.
@@ -210,6 +218,15 @@ function compilarGrafo(doc) {
             };
         }
 
+        if (nodo.type === TIPOS.DESTINO) {
+            return {
+                step: i,
+                control: 'destino',
+                destino: sanearDestino(nodo.data),
+                nextStep: destinoDe(nodo.id, SALIDA_DEFECTO),
+            };
+        }
+
         if (nodo.type === TIPOS.VARIABLE) {
             return {
                 step: i,
@@ -315,6 +332,9 @@ function invalidarCache(doc) {
 
 const esPasoDeControl = (paso) => Boolean(paso && CONTROLES.has(paso.control));
 
+/** ¿El diálogo elige el destino por ramas? Entonces no hay aviso de MD al empezar. */
+const usaDestinos = (doc) => pasosDeDialogo(doc).some(p => p?.control === 'destino');
+
 module.exports = {
     TIPOS,
     SALIDA_DEFECTO,
@@ -324,6 +344,9 @@ module.exports = {
     sanearAccion,
     sanearAleatorio,
     salidaAleatoria,
+    sanearDestino,
+    usaDestinos,
+    DESTINOS,
     compilarGrafo,
     pasosDeDialogo,
     invalidarCache,

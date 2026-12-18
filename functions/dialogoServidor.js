@@ -151,8 +151,8 @@ async function correr(client, doc, estado) {
         estado.paso = i;
 
         if (esPasoDeControl(paso)) {
-            if (paso.control === 'accion') {
-                // Un guion de servidor no tiene personaje destinatario.
+            if (paso.control === 'accion' || paso.control === 'destino') {
+                // Un guion de servidor no tiene personaje destinatario ni MD.
                 i = Number(paso.nextStep);
             } else if (paso.control === 'variable') {
                 const { aplicarSetVar } = require('../interaction/dialogoAcciones');

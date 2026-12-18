@@ -1,6 +1,6 @@
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, StringSelectMenuBuilder, ButtonStyle } = require('discord.js');
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, StringSelectMenuBuilder, ButtonStyle, MessageFlagsBitField } = require('discord.js');
 const { crearCustomId } = require('../utils/constructores/customId');
-const { pasosDeDialogo, invalidarCache, esPasoDeControl, sanearAccion } = require('./dialogoGrafo');
+const { pasosDeDialogo, invalidarCache, esPasoDeControl, sanearAccion, usaDestinos } = require('./dialogoGrafo');
 const rolesDialogo = require('./dialogoRoles');
 
 // Última opción que salió en cada nodo Aleatorio con «no repetir», por personaje.
@@ -769,6 +769,20 @@ class DialogueSystem {
             rolesMiembro: await rolesDialogo.rolesDelMiembro(user, interaction)
         });
 
+        // Con nodos Destino cada rama elige MD o efímero: sin «la magia se acomoda» ni
+        // «revisa tus MD» al empezar. Se responde en efímero ya (Discord da 3 s) y el
+        // primer mensaje, o el aviso de MD si la rama va por MD, ocupa esa respuesta.
+        if (interaction && usaDestinos(dialogue)) {
+            const datos = this.activeDialogues.get(user.id);
+            datos.usaDestinos = true;
+            if (!interaction.replied && !interaction.deferred) {
+                await interaction.deferReply({ flags: ['Ephemeral'] }).catch(() => {});
+                if (interaction.deferred) datos.respuestaPendiente = interaction.id;
+            }
+            await this.processNextStep(interaction, user);
+            return true;
+        }
+
         // Si el objetivo es MD y viene de una interacción en un canal
         if (targetObj === "MD" && interaction) {
             const isAlreadyInDM = !interaction.guildId || Boolean(interaction.channel?.isDMBased?.());
@@ -959,6 +973,10 @@ class DialogueSystem {
                 const indice = elegirOpcionAleatoria(currentDialogue.opciones, anterior);
                 if (currentDialogue.noRepetir) ultimaOpcionAleatoria.set(clave, indice);
                 userData.currentStep = Number(currentDialogue.opciones[indice]?.step ?? stepsList.length);
+            } else if (currentDialogue.control === 'destino') {
+                // Sin interacción no hay efímero posible (eventos lanzados por el bot): MD
+                userData.targetObj = currentDialogue.destino === 'efimero' && interaction ? 'Efimero' : 'MD';
+                userData.currentStep = Number(currentDialogue.nextStep);
             } else if (currentDialogue.control === 'condicion') {
                 const { evaluarCondicion } = require('./dialogoCondiciones');
                 const cumple = evaluarCondicion(currentDialogue.condicion, this.contextoConSistema(userData), dialogue?.variables);
@@ -1006,6 +1024,9 @@ class DialogueSystem {
             }
 
             this.activeDialogues.delete(user.id);
+            if (interaction && userData.respuestaPendiente === interaction.id) {
+                await interaction.deleteReply().catch(() => {});
+            }
             const hookFinal = userData.finHook !== undefined ? userData.finHook : dialogue?.onComplete;
 
             const charDoc = userData.charDoc || await this.obtenerPersonajeActivo(
@@ -1117,6 +1138,20 @@ class DialogueSystem {
     async sendEditMessage(dialogueData, interaction, userData, messageIndex = 0, member) {
         const user = interaction?.user || member;
 
+        // Rama en efímero: solo la ve el jugador, en el canal donde pulsó
+        if (userData?.targetObj === "Efimero") {
+            if (interaction) {
+                const opciones = await this.buildMessageOptions(dialogueData, userData, interaction, user);
+                return this.enviarEfimero(dialogueData, opciones, interaction, userData, messageIndex, user);
+            }
+            console.warn(`[dialogoManager] '${userData.dialogueId}': rama en efímero sin interacción, se envía por MD.`);
+        }
+
+        // Primera vez que una rama va por MD: se avisa al jugador en el canal
+        if (userData?.usaDestinos && userData.targetObj !== "Canal") {
+            await this.avisarMD(interaction, userData, user);
+        }
+
         let targetChannel;
         if (userData?.targetObj === "Canal") {
             if (userData?.channelId) {
@@ -1158,10 +1193,19 @@ class DialogueSystem {
         const actionObj = dialogueData.action || (dialogueData.type ? { type: dialogueData.type } : null);
         if (!actionObj) return;
 
-        const { type, guardar, target } = actionObj;
+        let { type, guardar, target } = actionObj;
 
         let messageId = target ? savedMessages[target] : userData.messageIds[messageIndex];
         let message;
+
+        // Editar sin mensaje que editar (nadie guardó `target`, o el que hay es un efímero
+        // de otra rama): se manda uno nuevo y se guarda donde lo buscará la siguiente
+        // edición. Sin esto messages.fetch(undefined) devuelve una colección y cada paso
+        // acababa en un mensaje público nuevo.
+        if (type === "edit" && (!messageId || userData.efimeros?.has(messageId))) {
+            type = "send";
+            guardar = target || guardar;
+        }
 
         try {
             switch (type) {
@@ -1195,15 +1239,16 @@ class DialogueSystem {
 
                         await message.edit(messageOptions);
                     } catch (error) {
-                        console.error(`Error al editar mensaje: ${error}`);
-
-                        if (!interaction) {
-                            return { error: "La interacción ya no es válida 〒▽〒, el diálogo no puede continuar" };
+                        console.error(`[dialogoManager] No se pudo editar el mensaje (${error.message || error}): se manda uno nuevo.`);
+                        // Nunca un mensaje público de relleno: en un canal, efímero; en MD, en el MD
+                        if (interaction && userData?.targetObj === "Canal") {
+                            message = await this.enviarEfimero({ action: { type: "send", guardar: target } }, messageOptions, interaction, userData, messageIndex, user);
+                        } else {
+                            message = await targetChannel.send({ ...messageOptions });
+                            if (target) userData.savedMessages[target] = message.id;
+                            else userData.messageIds[messageIndex] = message.id;
+                            this.activeDialogues.set(user.id, userData);
                         }
-
-                        message = await interaction.followUp({ ...messageOptions, fetchReply: true });
-                        userData.messageIds[messageIndex] = message.id;
-                        this.activeDialogues.set(user.id, userData);
                     }
                     break;
                 case "send":
@@ -1215,7 +1260,15 @@ class DialogueSystem {
                             message = await interaction.editReply(messageOptions);
                         }
                     } else {
-                        message = await targetChannel.send({ ...messageOptions });
+                        try {
+                            message = await targetChannel.send({ ...messageOptions });
+                        } catch (errEnvio) {
+                            // MD cerrados en un diálogo por ramas: la rama sigue en efímero
+                            if (!(userData?.usaDestinos && interaction)) throw errEnvio;
+                            console.warn(`[dialogoManager] MD cerrado de ${user.id}, la rama sigue en efímero:`, errEnvio.message);
+                            userData.targetObj = "Efimero";
+                            return this.enviarEfimero({ action: { type: "send", guardar } }, messageOptions, interaction, userData, messageIndex, user);
+                        }
                     }
 
                     if (guardar) {
@@ -1249,6 +1302,158 @@ class DialogueSystem {
 
         await this.guardarCartaPendiente(userData, message);
         return message;
+    }
+
+    /**
+     * Envía, edita o borra un mensaje efímero de una rama en efímero.
+     *
+     * Un efímero solo se puede editar con el token de una interacción (15 min): la
+     * del botón que está en ese mensaje, o la que lo creó. Si ninguna sirve (el
+     * jugador lo descartó o el token caducó), se vuelve a mandar como efímero nuevo.
+     */
+    async enviarEfimero(dialogueData, messageOptions, interaction, userData, messageIndex, user) {
+        const actionObj = dialogueData.action || (dialogueData.type ? { type: dialogueData.type } : { type: "send" });
+        const { type, guardar, target } = actionObj;
+        userData.efimeros ??= new Map();
+        userData.savedMessages ??= {};
+        const messageId = target ? userData.savedMessages[target] : userData.messageIds[messageIndex];
+
+        if (type === "delete") {
+            if (messageId && userData.efimeros.has(messageId)) await this.borrarEfimero(messageId, interaction, userData);
+            if (target) delete userData.savedMessages[target];
+            return undefined;
+        }
+
+        let message = null;
+        if (type === "edit" && messageId && userData.efimeros.has(messageId)) {
+            message = await this.editarEfimero(messageId, this.opcionesDeEdicion(messageOptions), interaction, userData);
+        }
+        if (!message) {
+            try {
+                message = await this.responderEfimero(interaction, userData, messageOptions);
+            } catch (err) {
+                console.error(`[dialogoManager] No se pudo enviar el efímero de '${userData.dialogueId}':`, err.message);
+                return undefined;
+            }
+            const clave = guardar || (type === "edit" ? target : null);
+            if (clave) userData.savedMessages[clave] = message.id;
+            else userData.messageIds[messageIndex] = message.id;
+        }
+        this.activeDialogues.set(user.id, userData);
+        return message;
+    }
+
+    /** reply, editReply de la respuesta en espera o followUp: siempre efímero. */
+    async responderEfimero(interaction, userData, opciones) {
+        userData.efimeros ??= new Map();
+        const flags = new MessageFlagsBitField(opciones.flags ?? 0);
+        let message;
+        let original = false;
+        if (userData.respuestaPendiente && userData.respuestaPendiente === interaction.id) {
+            // La respuesta en espera ya es efímera; editReply no acepta ese flag
+            delete userData.respuestaPendiente;
+            message = await interaction.editReply(this.conFlags(opciones, flags.remove("Ephemeral")));
+            original = true;
+        } else if (!interaction.replied && !interaction.deferred) {
+            await interaction.reply({ ...opciones, flags: flags.add("Ephemeral").bitfield });
+            message = await interaction.fetchReply();
+            original = true;
+        } else {
+            message = await interaction.followUp({ ...opciones, flags: flags.add("Ephemeral").bitfield });
+        }
+        userData.efimeros.set(message.id, { interaccion: interaction, original });
+        return message;
+    }
+
+    /** Edita un efímero con el token que pueda. null si ya no existe o no se puede. */
+    async editarEfimero(messageId, opciones, interaction, userData) {
+        const creado = userData.efimeros.get(messageId);
+        const intentos = [];
+        // El botón pulsado está en ese mensaje: su interacción lo edita (tras deferUpdate)
+        if (interaction?.message?.id === messageId && (interaction.deferred || interaction.replied)) {
+            intentos.push(() => interaction.editReply(opciones));
+        }
+        if (creado?.interaccion) {
+            intentos.push(creado.original
+                ? () => creado.interaccion.editReply(opciones)
+                : () => creado.interaccion.webhook.editMessage(messageId, opciones));
+        }
+        for (const intento of intentos) {
+            try {
+                const editado = await intento();
+                if (editado?.id) return editado;
+            } catch (err) {
+                // 10008: el jugador lo descartó. 50027: token caducado. Se prueba el siguiente.
+            }
+        }
+        userData.efimeros.delete(messageId);
+        return null;
+    }
+
+    async borrarEfimero(messageId, interaction, userData) {
+        const creado = userData.efimeros.get(messageId);
+        userData.efimeros.delete(messageId);
+        try {
+            if (interaction?.message?.id === messageId && (interaction.deferred || interaction.replied)) {
+                await interaction.deleteReply();
+            } else if (creado?.original) {
+                await creado.interaccion.deleteReply();
+            } else if (creado?.interaccion) {
+                await creado.interaccion.webhook.deleteMessage(messageId);
+            }
+        } catch {
+            // Ya no estaba: no hay nada que borrar
+        }
+    }
+
+    /** Copia de las opciones con esos flags; sin la clave si no queda ninguno (al editar no se tocan). */
+    conFlags(opciones, flags) {
+        const copia = { ...opciones };
+        if (flags.bitfield) copia.flags = flags.bitfield;
+        else delete copia.flags;
+        return copia;
+    }
+
+    /** Al editar, lo que el paso no trae se vacía (embeds, botones) y nunca queda vacío. */
+    opcionesDeEdicion(messageOptions) {
+        const flags = new MessageFlagsBitField(messageOptions.flags ?? 0).remove("Ephemeral");
+        const opciones = this.conFlags(messageOptions, flags);
+        const esV2 = flags.has("IsComponentsV2");
+        if (!esV2 && (!opciones.embeds || opciones.embeds.length === 0)) opciones.embeds = [];
+        if (!esV2 && (!opciones.components || opciones.components.length === 0)) opciones.components = [];
+        const vacio = !(typeof opciones.content === "string" && opciones.content.trim())
+            && !opciones.embeds?.length && !opciones.components?.length && !opciones.files?.length;
+        if (vacio) opciones.content = "\u200B";
+        return opciones;
+    }
+
+    /**
+     * Diálogos por ramas: la primera vez que una rama va por MD y el jugador está en
+     * un canal del servidor, se le avisa allí (efímero) con el enlace a su MD.
+     */
+    async avisarMD(interaction, userData, user) {
+        if (userData.avisoMD || userData.targetObj === "Efimero") return;
+        userData.avisoMD = true;
+        if (!interaction) return;
+        if (!interaction.guildId) {
+            // Ya está en el MD: la respuesta en espera no hace falta
+            if (userData.respuestaPendiente === interaction.id) {
+                delete userData.respuestaPendiente;
+                await interaction.deleteReply().catch(() => {});
+            }
+            return;
+        }
+        try {
+            const md = await user.createDM();
+            const dialogue = this.obtenerDialogoPorId(userData.type, userData.dialogueId);
+            const plantilla = dialogue?.mensajeMDPersonalizado
+                || "Revisa tus mensajes directos. Alguien tiene algo que decirte. [Haz click aquí para ir al mensaje].md";
+            const conEnlaces = this.convertirEnlacesMD(plantilla, `https://discord.com/channels/@me/${md.id}`);
+            const content = await this.parseTextAsync(conEnlaces, { interaction, user, userData, context: userData.context || {} });
+            await this.responderEfimero(interaction, userData, { content });
+        } catch (err) {
+            console.warn(`[dialogoManager] No se pudo avisar del MD a ${user.id}:`, err.message);
+        }
     }
 
     /**

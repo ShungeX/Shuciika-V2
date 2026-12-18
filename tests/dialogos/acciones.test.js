@@ -368,3 +368,114 @@ test('Quitar objeto acepta cantidad o «todas», con la misma clave que Entregar
     // «todas» solo existe para quitar
     assert.equal(sanearAccion({ actionType: 'item', actionParam: 'SKY-02_483', todas: true }).todas, undefined);
 });
+
+// ── Destino por ramas: MD o efímero ───────────────────────────────────────────
+
+/** Interacción falsa: registra lo que se responde y falla como Discord con un efímero descartado. */
+function interaccionFalsa(id, user, { descartados = new Set(), message } = {}) {
+    let n = 0;
+    const fallar = mid => { if (descartados.has(mid)) throw Object.assign(new Error('Unknown Message'), { code: 10008 }); };
+    return {
+        id, user, guildId: 'servidor', replied: false, deferred: false, message,
+        async deferReply() { this.deferred = true; },
+        async reply(o) { this.replied = true; registro.push(['reply', id, o.content, o.flags]); },
+        async fetchReply() { return { id: `${id}-original` }; },
+        async editReply(o) {
+            const mid = this.message?.id ?? `${id}-original`;
+            fallar(mid);
+            registro.push(['editReply', id, o.content]);
+            return { id: mid };
+        },
+        async followUp(o) { registro.push(['followUp', id, o.content, o.flags]); return { id: `${id}-f${++n}` }; },
+        async deleteReply() { registro.push(['deleteReply', id]); },
+        webhook: {
+            async editMessage(mid, o) { fallar(mid); registro.push(['editMessage', id, mid, o.content]); return { id: mid }; },
+            async deleteMessage(mid) { registro.push(['deleteMessage', id, mid]); }
+        }
+    };
+}
+
+function prepararDestinos(t, doc) {
+    const { user, userData } = preparar(t, doc);
+    motor.sendEditMessage.mock.restore();
+    t.mock.method(motor, 'buildMessageOptions', async paso => ({ content: paso.content }));
+    t.mock.method(motor, 'parseTextAsync', async texto => texto);
+    let n = 0;
+    const md = {
+        id: 'canal-md',
+        async send(o) { const mid = `md-${++n}`; registro.push(['md', mid, o.content]); return { id: mid }; },
+        messages: { fetch: async mid => {
+            assert.ok(mid, 'nunca se busca un mensaje sin ID');
+            return { content: '', edit: async o => registro.push(['md-edit', mid, o.content]) };
+        } }
+    };
+    user.createDM = async () => md;
+    userData.messageIds = [];
+    userData.targetObj = 'MD';
+    userData.usaDestinos = true;
+    return { user, userData };
+}
+
+const msj = (id, content, action) => ({ id, type: 'mensaje', data: { paso: { content, action } } });
+const destino = (id, valor) => ({ id, type: 'destino', data: { destino: valor } });
+
+test('Destino compila a un control y solo admite md o efímero', () => {
+    const pasos = compilarGrafo({ grafo: {
+        nodes: [inicio, destino('d', 'efimero'), destino('d2', 'raro'), msj('m', 'Hola')],
+        edges: [conectar('inicio', 'd'), conectar('d', 'd2'), conectar('d2', 'm')]
+    } });
+    assert.deepEqual(pasos[0], { step: 0, control: 'destino', destino: 'efimero', nextStep: 1 });
+    assert.equal(pasos[1].destino, 'md');
+    assert.ok(esPasoDeControl(pasos[0]));
+});
+
+test('rama efímera ocupa la respuesta en espera, edita con su token y luego pasa a MD con aviso', async t => {
+    const { user, userData } = prepararDestinos(t, { grafo: {
+        nodes: [inicio, destino('d1', 'efimero'),
+            msj('m1', 'Uno', { type: 'send', guardar: 'main' }),
+            msj('m2', 'Dos', { type: 'edit', target: 'main' }),
+            destino('d2', 'md'),
+            msj('m3', 'Tres', { type: 'edit', target: 'main' }),
+            msj('m4', 'Cuatro', { type: 'edit', target: 'main' })],
+        edges: [conectar('inicio', 'd1'), conectar('d1', 'm1'), conectar('m1', 'm2'), conectar('m2', 'd2'),
+            conectar('d2', 'm3'), conectar('m3', 'm4')]
+    } });
+    const inter = interaccionFalsa('i1', user);
+    inter.deferred = true;
+    userData.respuestaPendiente = 'i1';
+
+    await motor.processNextStep(inter, user);
+    const sinFin = registro.filter(r => r[0] !== 'fin' && r[0] !== 'evento');
+    assert.deepEqual(sinFin.slice(0, 2), [['editReply', 'i1', 'Uno'], ['editReply', 'i1', 'Dos']]);
+    // Aviso de MD en efímero (64 = Ephemeral) y el «edit» de main, que era efímero, se manda nuevo en el MD
+    assert.equal(sinFin[2][0], 'followUp');
+    assert.match(sinFin[2][2], /Revisa tus mensajes directos/);
+    assert.equal(sinFin[2][3] & 64, 64);
+    assert.deepEqual(sinFin.slice(3), [['md', 'md-1', 'Tres'], ['md-edit', 'md-1', 'Cuatro']]);
+});
+
+test('si el jugador descartó el efímero, se vuelve a mandar como efímero', async t => {
+    const { user, userData } = prepararDestinos(t, { grafo: { nodes: [inicio], edges: [] } });
+    userData.targetObj = 'Efimero';
+    const descartados = new Set(['viejo']);
+    const creadora = interaccionFalsa('i0', user, { descartados });
+    userData.efimeros = new Map([['viejo', { interaccion: creadora, original: false }]]);
+    userData.savedMessages.main = 'viejo';
+    const inter = interaccionFalsa('i2', user, { descartados });
+    inter.deferred = true;
+
+    const m = await motor.sendEditMessage({ content: 'Otra vez', action: { type: 'edit', target: 'main' } }, inter, userData, 0, user);
+    assert.deepEqual(registro, [['followUp', 'i2', 'Otra vez', 64]]);
+    assert.equal(userData.savedMessages.main, m.id);
+    assert.ok(userData.efimeros.has(m.id) && !userData.efimeros.has('viejo'));
+});
+
+test('editar un mensaje que nadie guardó lo manda nuevo en el MD, no en el canal', async t => {
+    const { user, userData } = prepararDestinos(t, { grafo: { nodes: [inicio], edges: [] } });
+    userData.usaDestinos = false;
+    const inter = interaccionFalsa('i3', user);
+    inter.deferred = true;
+    await motor.sendEditMessage({ content: 'A', action: { type: 'edit', target: 'main_two' } }, inter, userData, 0, user);
+    await motor.sendEditMessage({ content: 'B', action: { type: 'edit', target: 'main_two' } }, inter, userData, 0, user);
+    assert.deepEqual(registro, [['md', 'md-1', 'A'], ['md-edit', 'md-1', 'B']]);
+});
