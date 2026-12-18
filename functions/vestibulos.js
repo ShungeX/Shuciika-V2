@@ -456,7 +456,8 @@ const nombreDe = (character) => character?.perfil?.Nombre || character?.Nombre |
 
 /** Deja al miembro con un único rol de ubicación: el del vestíbulo dado. */
 async function ponerRolDeArea(member, destino, vestibulos, motivo) {
-    const deUbicacion = new Set(vestibulos.map(d => d.vestibulo?.rolId).filter(Boolean))
+    // Los de los vestíbulos y los que hay bajo el separador «Ubicación» de Discord
+    const deUbicacion = require("./dialogoRoles").rolesDeLugar(member.guild.roles.cache, vestibulos.map(d => d.vestibulo?.rolId))
     const actuales = [...member.roles.cache.keys()].filter(id => id !== member.guild.id)
     const nuevos = [...actuales.filter(id => !deUbicacion.has(id)), destino.vestibulo.rolId]
     const igual = nuevos.length === actuales.length && nuevos.every(id => actuales.includes(id))
@@ -529,6 +530,8 @@ async function sincronizarUbicacion(client, guildId, dbServer, dbRol, discordId,
         if (!pj) return null
 
         let destino = vestibulos.find(d => d._id === pj.ubicacion?.vestibulo && d.vestibulo?.rolId)
+        // Un rol de lugar sin vestíbulo (lo dio un diálogo, p. ej. Acceso AIBO L1): se devuelve tal cual
+        if (!destino && !pj.ubicacion?.vestibulo && pj.ubicacion?.rolId) destino = { _id: null, vestibulo: { rolId: pj.ubicacion.rolId } }
         const eraNuevo = !destino
         if (!destino) destino = vestibulos.find(d => d.vestibulo?.inicial && d.vestibulo.rolId)
         if (!destino) return null

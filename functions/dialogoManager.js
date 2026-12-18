@@ -906,7 +906,9 @@ class DialogueSystem {
             }
             case 'dar_rol':
             case 'quitar_rol': {
-                const r = await rolesDialogo.cambiarRol(user, actionParam, actionType === 'dar_rol', `Diálogo ${userData.dialogueId}`);
+                const r = await rolesDialogo.cambiarRol(user, actionParam, actionType === 'dar_rol', `Diálogo ${userData.dialogueId}`, {
+                    characterId: userData.charId ?? userData.charDoc?._id ?? null
+                });
                 if (!r.ok) console.warn(`[dialogoManager] {${actionType}} ${actionParam} en '${userData.dialogueId}' para ${user.id}: ${r.motivo}`);
                 if (r.roles) userData.rolesMiembro = r.roles;
                 break;
